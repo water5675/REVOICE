@@ -55,12 +55,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: dfn-assets, path: dfn/assets }
       - name: ONNX Runtime (Linux, CPU)
-        run: |
-          URL=$(curl -sSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/microsoft/onnxruntime/releases/tags/v${ORT_VERSION} \
-                | python3 -c "import json,sys,re; a=json.load(sys.stdin)['assets']; print([x['browser_download_url'] for x in a if re.match(r'onnxruntime-linux-x64-[0-9.]+\.tgz$', x['name'])][0])")
-          echo "ORT: $URL"
-          curl -sSfL -o ort.tgz "$URL"
-          mkdir ort-x && tar xzf ort.tgz -C ort-x && mv ort-x/* ort && ls ort/lib
+        run: python tools/fetch_ort.py ${ORT_VERSION} linux ort
       - name: Build revoice_cli
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DREVOICE_BUILD_PLUGIN=OFF -DREVOICE_ORT_INCLUDE_DIR=$PWD/ort/include
@@ -157,18 +152,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: dfn-assets, path: dfn/assets }
       - name: ONNX Runtime (CPU + CUDA packages)
-        shell: pwsh
         run: |
-          $v = $env:ORT_VERSION
-          Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v$v/onnxruntime-win-x64-$v.zip" -OutFile ort-cpu.zip
-          # GPU package naming varies between releases (e.g. -gpu- vs -gpu_cuda12-): look it up
-          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer ${{ github.token }}" } "https://api.github.com/repos/microsoft/onnxruntime/releases/tags/v$v"
-          $gpu = $rel.assets | Where-Object { $_.name -match '^onnxruntime-win-x64-gpu.*\.zip$' } | Sort-Object { if ($_.name -match 'cuda12') { 0 } else { 1 } } | Select-Object -First 1
-          Write-Host "GPU package: $($gpu.name)"
-          Invoke-WebRequest $gpu.browser_download_url -OutFile ort-gpu.zip
-          Expand-Archive ort-cpu.zip -DestinationPath ort-cpu-x ; Move-Item (Get-ChildItem ort-cpu-x | Select-Object -First 1).FullName ort-cpu
-          Expand-Archive ort-gpu.zip -DestinationPath ort-gpu-x ; Move-Item (Get-ChildItem ort-gpu-x | Select-Object -First 1).FullName ort-gpu
-          Get-ChildItem ort-gpu/lib
+          python tools/fetch_ort.py ${{ env.ORT_VERSION }} win-cpu ort-cpu
+          python tools/fetch_ort.py ${{ env.ORT_VERSION }} win-gpu ort-gpu
       - name: Configure
         run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DREVOICE_ORT_INCLUDE_DIR="${{ github.workspace }}/ort-gpu/include"
       - name: Build VST3 + CLI
