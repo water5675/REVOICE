@@ -129,6 +129,59 @@ void levelOffline (juce::AudioBuffer<float>& buf, double fsD, float amount, juce
         for (int c = 0; c < C; ++c) buf.getWritePointer (c)[i] *= gl;
     }
 
+    // 1b) word level: bring each word (~300 ms) to the target as well, only on vocal frames, so quieter words and
+    //     line endings come up and louder words come down; breaths / gaps keep the surrounding gain (never boosted)
+    float wordRangeDb = 0.0f;
+    {
+        std::fill (pw.begin(), pw.end(), 0.0);
+        for (int c = 0; c < C; ++c)
+        {
+            KWeighting k; k.prepare (fsD);
+            const float* x = buf.getReadPointer (c);
+            for (int i = 0; i < N; ++i) { const float v = k.process (x[i]); pw[(size_t) i] += (double) v * v / C; }
+        }
+        for (int i = 0; i < N; ++i) cs[(size_t) i + 1] = cs[(size_t) i] + pw[(size_t) i];
+        auto loudAt = [&] (int f, int w)
+        {
+            const int c0 = f * hop, lo = std::max (0, c0 - w / 2), hi = std::min (N, c0 + w / 2);
+            return -0.691 + 10.0 * std::log10 ((cs[(size_t) hi] - cs[(size_t) lo]) / std::max (1, hi - lo) + 1e-12);
+        };
+        std::vector<double> l120 ((size_t) F);
+        double lm = -200.0;
+        for (int f = 0; f < F; ++f) { l120[(size_t) f] = loudAt (f, (int) (0.12 * fs)); lm = std::max (lm, l120[(size_t) f]); }
+        std::vector<char> vocal ((size_t) F);
+        for (int f = 0; f < F; ++f)
+            vocal[(size_t) f] = l120[(size_t) f] > (double) kLevelerTargetLufs - 12.0 && l120[(size_t) f] > lm - 30.0;
+        const int wh = 15;   // +/- 150 ms  (~300 ms word window)
+        std::vector<double> wg ((size_t) F, 0.0);
+        double held = 0.0;
+        for (int f = 0; f < F; ++f)
+        {
+            if (vocal[(size_t) f])
+            {
+                double sum = 0.0; int cnt = 0;
+                for (int j = std::max (0, f - wh); j < std::min (F, f + wh + 1); ++j)
+                    if (vocal[(size_t) j]) { sum += std::pow (10.0, l120[(size_t) j] / 10.0); ++cnt; }
+                held = clampv ((double) kLevelerTargetLufs - 10.0 * std::log10 (sum / std::max (1, cnt)), -6.0 * amount, 6.0 * amount);
+            }
+            wg[(size_t) f] = vocal[(size_t) f] ? held : std::min (held, 0.0);   // never boost breaths / gaps
+        }
+        const double a = std::exp (-2.0 * 3.14159265358979 * 4.0 / 100.0);     // ~40 ms, zero-phase
+        for (int f = 1; f < F; ++f) wg[(size_t) f] = a * wg[(size_t) f - 1] + (1 - a) * wg[(size_t) f];
+        for (int f = F - 2; f >= 0; --f) wg[(size_t) f] = a * wg[(size_t) f + 1] + (1 - a) * wg[(size_t) f];
+        double wmin = 0, wmax = 0;
+        for (int i = 0; i < N; ++i)
+        {
+            const double pos = (double) i / hop;
+            const int f0 = std::min (F - 1, (int) pos), f1 = std::min (F - 1, f0 + 1);
+            const double g = wg[(size_t) f0] + (pos - f0) * (wg[(size_t) f1] - wg[(size_t) f0]);
+            wmin = std::min (wmin, g); wmax = std::max (wmax, g);
+            const float gl = (float) std::pow (10.0, g / 20.0);
+            for (int c = 0; c < C; ++c) buf.getWritePointer (c)[i] *= gl;
+        }
+        wordRangeDb = (float) (wmax - wmin);
+    }
+
     // 2) gentle RMS compressor (threshold at the 90th percentile of the vocal's 10 ms RMS)
     std::vector<float> rmsDb ((size_t) N);
     {
@@ -202,7 +255,8 @@ void levelOffline (juce::AudioBuffer<float>& buf, double fsD, float amount, juce
         for (int c = 0; c < C; ++c) { float* x = buf.getWritePointer (c); x[i] = clampv (x[i] * g, -ceiling, ceiling); }
     }
     if (report != nullptr)
-        *report = "Leveler: phrases to " + juce::String (kLevelerTargetLufs, 0) + " LUFS, compressor " + juce::String (compGr95, 1)
+        *report = "Leveler: phrases and words to " + juce::String (kLevelerTargetLufs, 0) + " LUFS (word gain range "
+                  + juce::String (wordRangeDb, 1) + " dB), compressor " + juce::String (compGr95, 1)
                   + " dB (95th pct), limiter max " + juce::String (gainToDb (minG), 1) + " dB (" + juce::String (100.0 * limited / N, 2) + " % of time > 1 dB)";
 }
 } // namespace revoice
