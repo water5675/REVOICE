@@ -1,6 +1,7 @@
 #pragma once
 #include "Stft.h"
 #include "PitchTracker.h"
+#include "ReferenceProfile.h"
 
 namespace revoice
 {
@@ -27,7 +28,22 @@ public:
     {
         float deReverb = 0.0f, deHarsh = 0.0f, detail = 0.0f, harmonic = 0.0f, identity = 0.7f;
         bool identityGuard = true;   // disabled when there is no neural stage to guard
+        float refMatch = 0.0f;                  // 0..1 blend from Vocal Detail's generic target to the reference
+        const ReferenceProfile* reference = nullptr;   // owned elsewhere, must outlive processing
     };
+
+    /** Long-term measurements that the adaptive stages converge to. Offline renders run a first
+        pass, export this (whole-take averages), and seed the real pass with it, so the EQ is right
+        from the first note instead of converging over a few seconds. */
+    struct AdaptiveState
+    {
+        std::vector<float> ltMain, ltRef;
+        float harshLt = 0.0f, t60 = 0.5f, logF0 = 0.0f;
+        bool valid = false;
+    };
+    AdaptiveState exportAdaptiveState() const;
+    /** freeze = keep the imported long-term spectrum fixed (static whole-take EQ, offline renders). */
+    void importAdaptiveState (const AdaptiveState& s, bool freeze);
 
     void prepare (int fftOrder, int hop);
     void reset();
@@ -45,6 +61,7 @@ public:
     }
 
     float getEstimatedT60() const noexcept { return t60.load(); }
+    float getVoiceF0() const noexcept { return logF0Init ? std::exp (logF0) : 0.0f; }
     float getDetectedCutoffHz() const noexcept { return cutoffHz.load(); }
 
 private:
@@ -83,6 +100,13 @@ private:
     int cutoffUpdateCounter = 0; int cutoffBin = 0; bool bweActive = false;
     double bwePhase = 0.0; std::vector<cfloat> Ysrc;
     int64_t activeFrames = 0;
+
+    // whole-take accumulation (for exportAdaptiveState) and imported/frozen state
+    std::vector<double> accMain, accRef; double accHarsh = 0.0; int64_t accFrames = 0;
+    double accLogF0 = 0.0; int64_t accF0 = 0;
+    bool frozen = false, snapDetail = false;
+    float logF0 = 0.0f, aF0 = 0.0f; bool logF0Init = false;
+    float refCurveAt (float hz, bool& ok) const noexcept;
 
     // per-call staging for hop-sized chunks
 };

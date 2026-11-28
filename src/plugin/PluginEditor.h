@@ -37,13 +37,30 @@ private:
     bool dragging = false;
 };
 
+/** Reference Match drop zone: shows what was measured from the reference acapella. */
+class ReferenceZone : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    ReferenceZone (RevoiceProcessor& p, RevoiceLookAndFeel& l) : proc (p), lnf (l) {}
+    void paint (juce::Graphics& g) override;
+    bool hover = false;
+private:
+    RevoiceProcessor& proc;
+    RevoiceLookAndFeel& lnf;
+};
+
 class RevoiceEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
 {
 public:
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int, int) override;
-    void fileDragEnter (const juce::StringArray&, int, int) override { dropHover = true; repaint(); }
-    void fileDragExit (const juce::StringArray&) override { dropHover = false; repaint(); }
+    void fileDragEnter (const juce::StringArray& f, int x, int y) override { dropHover = true; fileDragMove (f, x, y); repaint(); }
+    void fileDragMove (const juce::StringArray&, int x, int y) override
+    {
+        const bool r = refZone.getBounds().contains (x, y);
+        if (r != refZone.hover) { refZone.hover = r; repaint(); refZone.repaint(); }
+    }
+    void fileDragExit (const juce::StringArray&) override { dropHover = false; refZone.hover = false; repaint(); refZone.repaint(); }
     void paintOverChildren (juce::Graphics&) override;
     explicit RevoiceEditor (RevoiceProcessor&);
     ~RevoiceEditor() override;
@@ -74,6 +91,13 @@ private:
     void loadFile (const juce::File& f);
     bool dropHover = false;
     juce::TextButton loadBtn { "Load file..." };
+    ReferenceZone refZone { proc, lnf };
+    juce::TextButton refLoadBtn { "Load reference..." }, refClearBtn { "Clear" };
+    juce::Slider refAmount;
+    juce::Label refLabel;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> refAtt;
+    void loadReference (const juce::File& f);
+    const ReferenceProfile* shownRef = nullptr;
     DragOutHandle dragOut { proc };
     juce::TextButton captureBtn { "Capture" }, reconBtn { "Reconstruct" }, previewBtn { "Preview" }, exportBtn { "Export WAV" }, clearBtn { "Clear" };
     double progressValue = 0.0;

@@ -18,6 +18,7 @@ struct OfflineJob
     bool preferGpu = false;
     std::vector<CurvePoint> customCurve;
     DeepRestoreClient::Options deep;
+    std::shared_ptr<const ReferenceProfile> reference;   // Reference Match (optional), kept alive for the render
 };
 
 /**

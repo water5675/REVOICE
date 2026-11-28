@@ -82,6 +82,7 @@ void SpectralVocalProcessor::prepare (int fftOrder, int hop)
     refFloor.assign ((size_t) nb, -120.0f); ltMain.assign ((size_t) nb, -120.0f); ltRef.assign ((size_t) nb, -120.0f);
     detailGain.assign ((size_t) nb, 0.0f); idCorr.assign ((size_t) nb, 0.0f); tmpBand.assign ((size_t) nb, 0.0f);
     refFloorT.assign ((size_t) nb, MinTracker());
+    accMain.assign ((size_t) nb, 0.0); accRef.assign ((size_t) nb, 0.0);
     for (auto& t : refFloorT) t.prepare (std::max (1, (int) (frameRate * 0.19f)), 8, -60.0f);
 
     aPsd = onePoleCoeff (0.006f, frameRate);
@@ -94,6 +95,7 @@ void SpectralVocalProcessor::prepare (int fftOrder, int hop)
     aHarshLt = onePoleCoeff (3.0f, frameRate);
     aIdAtt = onePoleCoeff (0.01f, frameRate);
     aIdRel = onePoleCoeff (0.05f, frameRate);
+    aF0 = onePoleCoeff (3.0f, frameRate);
 
     decayDb.assign ((size_t) std::max (8, (int) frameRate), 0.0f);
     t60Cands.assign (15, 0.5f);
@@ -116,6 +118,45 @@ void SpectralVocalProcessor::reset()
     prevDb = -120.0f; decayLen = 0; t60CandPos = 0; t60CandCount = 0; t60 = 0.5f;
     cutoffHz = 24000.0f; cutoffUpdateCounter = 0; cutoffBin = B; bweActive = false; bwePhase = 0.0;
     activeFrames = 0;
+    std::fill (accMain.begin(), accMain.end(), 0.0); std::fill (accRef.begin(), accRef.end(), 0.0);
+    accHarsh = 0.0; accFrames = 0; accLogF0 = 0.0; accF0 = 0;
+    frozen = false; snapDetail = false; logF0 = 0.0f; logF0Init = false;
+}
+
+SpectralVocalProcessor::AdaptiveState SpectralVocalProcessor::exportAdaptiveState() const
+{
+    AdaptiveState st;
+    st.ltMain = ltMain; st.ltRef = ltRef;
+    if (accFrames > 0)
+        for (int b = 0; b < nb; ++b)
+        {
+            st.ltMain[(size_t) b] = powToDb ((float) (accMain[(size_t) b] / (double) accFrames), -120.0f);
+            st.ltRef[(size_t) b]  = powToDb ((float) (accRef[(size_t) b] / (double) accFrames), -120.0f);
+        }
+    st.harshLt = accFrames > 0 ? (float) (accHarsh / (double) accFrames) : harshLt;
+    st.t60 = t60.load();
+    st.logF0 = accF0 > 0 ? (float) (accLogF0 / (double) accF0) : (logF0Init ? logF0 : 0.0f);
+    st.valid = accFrames > (int64_t) (frameRate * 0.5f);
+    return st;
+}
+
+void SpectralVocalProcessor::importAdaptiveState (const AdaptiveState& st, bool freeze)
+{
+    if (! st.valid || (int) st.ltMain.size() != nb) return;
+    ltMain = st.ltMain; ltRef = st.ltRef;
+    harshLt = st.harshLt; harshLtInit = true;
+    t60 = st.t60;
+    if (st.logF0 > 0.0f) { logF0 = st.logF0; logF0Init = true; }
+    activeFrames = (int64_t) (frameRate * 10.0f);   // fully warmed up
+    frozen = freeze; snapDetail = true;
+    updateCutoff();
+}
+
+float SpectralVocalProcessor::refCurveAt (float hz, bool& ok) const noexcept
+{
+    float db = 0.0f;
+    ok = params.reference != nullptr && params.reference->targetAt (hz, db);
+    return db;
 }
 
 void SpectralVocalProcessor::process (const float* main, const float* ref, float* out, int n, const PitchTracker::Result& pitch) noexcept
@@ -258,7 +299,9 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
     // ---------------- De-Harsh
     {
         const float amt = params.deHarsh;
-        if (amt > 0.0f)
+        const ReferenceProfile* rp = params.reference;
+        const float refAmt = rp != nullptr ? params.refMatch : 0.0f;
+        if (amt > 0.0f || refAmt > 0.0f)
         {
             prefix[0] = 0.0f;
             for (int k = 0; k < B; ++k)
@@ -276,7 +319,8 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
             if (active)
             {
                 if (! harshLtInit) { harshLt = hb; harshLtInit = true; }
-                harshLt = aHarshLt * harshLt + (1.0f - aHarshLt) * hb;
+                if (! frozen) harshLt = aHarshLt * harshLt + (1.0f - aHarshLt) * hb;
+                accHarsh += hb;
             }
             const float extra = harshLtInit ? clampv ((hb - harshLt - 3.0f) * 0.6f, 0.0f, 6.0f) : 0.0f;
             // de-esser: sibilance (5-10 kHz) louder than the vocal body (1-4 kHz) minus 6 dB -> reduce, max 8 dB
@@ -287,7 +331,9 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
                 for (int k = k0; k < k1; ++k) acc += std::pow (10.0, Ldb[(size_t) k] * 0.1);
                 return (float) (10.0 * std::log10 (acc + 1e-20));
             };
-            const float sibTarget = clampv ((bandPowDb (5000.0f, 10000.0f) - bandPowDb (1000.0f, 4000.0f) + 6.0f) * 0.8f, 0.0f, 8.0f);
+            // threshold: generic (sibilance 6 dB under the body) or the reference's own sibilance peaks - 1 dB
+            const float sibThr = refAmt > 0.0f ? lerpf (-6.0f, rp->sibP95 - 1.0f, refAmt) : -6.0f;
+            const float sibTarget = clampv ((bandPowDb (5000.0f, 10000.0f) - bandPowDb (1000.0f, 4000.0f) - sibThr) * 0.8f, 0.0f, 10.0f);
             sibRed = sibTarget > sibRed ? sibTarget : sibTarget + aSib * (sibRed - sibTarget);
             for (int k = 1; k < B; ++k)
             {
@@ -304,7 +350,7 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
                 target += extra * smoothWindow (f, 2000.0f, 2500.0f, 7000.0f, 8500.0f);
                 target *= amt;
                 // the de-esser reaches full strength from ~40 % De-Harsh (resonance/harshness stay proportional)
-                target += sibRed * std::min (1.0f, amt * 2.5f) * smoothWindow (f, 4200.0f, 5000.0f, 10000.0f, 11500.0f);
+                target += sibRed * std::max (refAmt, std::min (1.0f, amt * 2.5f)) * smoothWindow (f, 4200.0f, 5000.0f, 10000.0f, 11500.0f);
                 const float c = target > harshRed[(size_t) k] ? aHarshAtt : aHarshRel;
                 harshRed[(size_t) k] = target + c * (harshRed[(size_t) k] - target);
             }
@@ -316,6 +362,21 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
     // ---------------- long-term spectrum, Vocal Detail, cutoff detection
     {
         if (active)
+        {
+            ++accFrames;
+            for (int b = 0; b < nb; ++b)
+            {
+                accMain[(size_t) b] += std::pow (10.0, 0.1 * bandMain[(size_t) b]);
+                accRef[(size_t) b]  += std::pow (10.0, 0.1 * bandRef[(size_t) b]);
+            }
+            if (pitch.voiced && pitch.f0 > 60.0f)
+            {
+                const float lf = std::log (pitch.f0);
+                accLogF0 += lf; ++accF0;
+                if (! frozen) { logF0 = logF0Init ? aF0 * logF0 + (1.0f - aF0) * lf : lf; logF0Init = true; }
+            }
+        }
+        if (active && ! frozen)
             for (int b = 0; b < nb; ++b)
             {
                 ltMain[(size_t) b] = ltMain[(size_t) b] <= -119.0f ? bandMain[(size_t) b]
@@ -337,6 +398,15 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
         const float warm = clampv ((float) activeFrames / (frameRate * 2.0f), 0.0f, 1.0f);
         const float amt = params.detail * warm;
         const float fc = cutoffHz.load (std::memory_order_relaxed);
+        const ReferenceProfile* rp = params.reference;
+        const float refAmt = rp != nullptr ? params.refMatch : 0.0f;
+        // voice-aware low end: a higher-pitched reference has its fundamental region higher up; shift the
+        // reference's low curve by the pitch difference (in 1/3 octaves) so we match body, not pitch
+        float shiftOct = 0.0f;
+        if (refAmt > 0.0f && rp->f0 > 60.0f && logF0Init)
+            shiftOct = clampv (std::round (3.0f * std::log2 (rp->f0 / std::exp (logF0))), -4.0f, 4.0f) / 3.0f;
+        const float aD = snapDetail ? 0.0f : aDetail;
+        snapDetail = false;
         for (int b = 0; b < nb; ++b)
         {
             const float f = bandCenter[(size_t) b];
@@ -353,7 +423,29 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
             }
             if (C > 0.0f && bandMain[(size_t) b] - refFloor[(size_t) b] < 8.0f) C = 0.0f;   // never lift noise
             if (bweActive && f > fc) C = std::min (C, 0.0f);
-            detailGain[(size_t) b] = aDetail * detailGain[(size_t) b] + (1.0f - aDetail) * C * amt;
+            float Ct = C * amt;
+            if (refAmt > 0.0f)
+            {
+                float Cr = 0.0f;
+                if (f >= 55.0f && f <= 14000.0f)
+                {
+                    const float w = smoothWindow (f, 0.0f, 1.0f, 300.0f, 500.0f);    // 1 below 300 Hz, 0 above 500 Hz
+                    bool ok1 = false, ok2 = false;
+                    const float t1 = refCurveAt (f, ok1);
+                    const float t2 = w > 0.0f ? refCurveAt (f * std::exp2 (shiftOct), ok2) : t1;
+                    if (ok1 && (w <= 0.0f || ok2))
+                    {
+                        const float tgt = lerpf (t1, t2, w);
+                        const float lo = f <= 100.0f ? -24.0f : f < 200.0f ? -20.0f : -14.0f;
+                        const float hi = f < 200.0f ? 0.0f : 11.0f;
+                        Cr = clampv (tgt - ltn, lo, hi);
+                        if (Cr > 0.0f && bandMain[(size_t) b] - refFloor[(size_t) b] < 8.0f) Cr = 0.0f;
+                        if (bweActive && f > fc) Cr = std::min (Cr, 0.0f);
+                    }
+                }
+                Ct = lerpf (Ct, Cr * warm, refAmt);
+            }
+            detailGain[(size_t) b] = aD * detailGain[(size_t) b] + (1.0f - aD) * Ct;
         }
     }
 
@@ -384,10 +476,11 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
     {
         const float gdb = -harshRed[(size_t) k] + bandToBin (detailGain, k) + bandToBin (idCorr, k);
         float g = gRev[(size_t) k] * dbToGain (gdb);
-        if (params.detail > 0.0f)
+        const float lcAmt = std::max (params.detail, params.reference != nullptr ? params.refMatch : 0.0f);
+        if (lcAmt > 0.0f)
         {
             const float r = 75.0f / std::max (1.0f, (float) k * binHz);
-            g *= lerpf (1.0f, 1.0f / std::sqrt (1.0f + r * r * r * r), std::min (1.0f, params.detail * 2.0f));   // rumble low-cut
+            g *= lerpf (1.0f, 1.0f / std::sqrt (1.0f + r * r * r * r), std::min (1.0f, lcAmt * 2.0f));   // rumble low-cut
         }
         Y[(size_t) k] *= g;
     }

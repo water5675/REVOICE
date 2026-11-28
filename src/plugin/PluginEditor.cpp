@@ -109,11 +109,52 @@ bool RevoiceEditor::isInterestedInFileDrag (const juce::StringArray& files)
     return false;
 }
 
-void RevoiceEditor::filesDropped (const juce::StringArray& files, int, int)
+void RevoiceEditor::filesDropped (const juce::StringArray& files, int x, int y)
 {
     dropHover = false;
+    const bool toRef = refZone.getBounds().contains (x, y);
+    refZone.hover = false;
     repaint();
-    for (auto& f : files) if (isAudioFile (f)) { loadFile (juce::File (f)); break; }
+    for (auto& f : files)
+        if (isAudioFile (f)) { if (toRef) loadReference (juce::File (f)); else loadFile (juce::File (f)); break; }
+}
+
+void RevoiceEditor::loadReference (const juce::File& f)
+{
+    juce::String err;
+    if (! proc.loadReference (f, err))
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "REVOICE", err);
+    refZone.repaint();
+}
+
+void ReferenceZone::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    const auto ref = proc.getReference();
+    g.setColour (hover ? lnf.accent.withAlpha (0.25f) : lnf.bg);
+    g.fillRoundedRectangle (r, 6.0f);
+    g.setColour (hover || ref != nullptr ? lnf.accent : lnf.dim);
+    const float dash[] = { 5.0f, 4.0f };
+    juce::Path p; p.addRoundedRectangle (r, 6.0f);
+    if (ref == nullptr) { juce::PathStrokeType (1.2f).createDashedStroke (p, p, dash, 2); g.fillPath (p); }
+    else g.strokePath (p, juce::PathStrokeType (1.2f));
+    auto t = getLocalBounds().reduced (8, 4);
+    if (ref == nullptr)
+    {
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawText (hover ? "Drop to use as reference" : "Drop a reference acapella here", t.removeFromTop (t.getHeight() / 2), juce::Justification::centredBottom);
+        g.setColour (lnf.dim); g.setFont (juce::FontOptions (10.5f));
+        g.drawText ("matches tone, de-essing & smoothness", t, juce::Justification::centredTop);
+        return;
+    }
+    g.setColour (lnf.text); g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+    g.drawFittedText ("Ref: " + ref->name, t.removeFromTop (t.getHeight() / 2), juce::Justification::centredLeft, 1);
+    int top = ReferenceProfile::kBands - 1;
+    while (top > 0 && ! ref->valid[(size_t) top]) --top;
+    g.setColour (lnf.dim); g.setFont (juce::FontOptions (10.5f));
+    g.drawFittedText ((ref->f0 > 0 ? juce::String (ref->f0, 0) + " Hz voice  " : juce::String())
+                      + "crest " + juce::String (ref->crestDb, 1) + " dB  top " + juce::String (ReferenceProfile::bandCentres()[top] / 1000.0f, 1) + " kHz",
+                      t, juce::Justification::centredLeft, 1);
 }
 
 void RevoiceEditor::loadFile (const juce::File& f)
@@ -127,6 +168,17 @@ void RevoiceEditor::paintOverChildren (juce::Graphics& g)
 {
     if (! dropHover) return;
     g.setColour (juce::Colour (0xcc12151c));
+    if (refZone.hover)
+    {
+        // dim everything except the reference zone
+        juce::RectangleList<int> rl (getLocalBounds()); rl.subtract (refZone.getBounds().expanded (6));
+        g.fillRectList (rl);
+        g.setColour (lnf.accent);
+        g.drawRoundedRectangle (refZone.getBounds().expanded (4).toFloat(), 8.0f, 2.5f);
+        g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
+        g.drawText ("Drop here to match this vocal's sound", getLocalBounds().withTrimmedRight (280), juce::Justification::centred);
+        return;
+    }
     g.fillAll();
     auto r = getLocalBounds().toFloat().reduced (24.0f);
     g.setColour (lnf.accent);
@@ -224,6 +276,31 @@ RevoiceEditor::RevoiceEditor (RevoiceProcessor& p) : juce::AudioProcessorEditor 
     };
     addAndMakeVisible (loadCsv);
 
+    // ---- Reference Match
+    refLabel.setText ("REFERENCE MATCH", juce::dontSendNotification);
+    refLabel.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+    refLabel.setColour (juce::Label::textColourId, lnf.dim);
+    refZone.setTooltip ("Drop an acapella whose sound you like. REVOICE measures its tone balance, sibilance, peak-to-average ratio, "
+                        "pitch range and bandwidth (only these numbers are kept, never the audio) and matches your vocal to it: "
+                        "adaptive EQ (all modes), de-essing (all modes) and smoothness compression (Studio / Deep Restore). "
+                        "No effects, no pitch changes. Drop anywhere else to load the take itself.");
+    refLoadBtn.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Reference acapella to match", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            if (fc.getResult() != juce::File()) loadReference (fc.getResult());
+        });
+    };
+    refClearBtn.onClick = [this] { proc.clearReference(); refZone.repaint(); };
+    refAmount.setSliderStyle (juce::Slider::LinearHorizontal);
+    refAmount.setTextBoxStyle (juce::Slider::TextBoxRight, false, 52, 20);
+    refAmount.setTooltip ("How far to move toward the reference (0 % = off).");
+    refAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, pid::refMatch, refAmount);
+    for (juce::Component* c : { (juce::Component*) &refLabel, (juce::Component*) &refZone, (juce::Component*) &refLoadBtn,
+                                (juce::Component*) &refClearBtn, (juce::Component*) &refAmount })
+        addAndMakeVisible (c);
+
     aBtn.onClick = [this] { if (auto* pm = proc.apvts.getParameter (pid::abSelect)) pm->setValueNotifyingHost (1.0f); };
     bBtn.onClick = [this] { if (auto* pm = proc.apvts.getParameter (pid::abSelect)) pm->setValueNotifyingHost (0.0f); };
     for (auto* b : { &aBtn, &bBtn }) addAndMakeVisible (*b);
@@ -281,8 +358,8 @@ RevoiceEditor::RevoiceEditor (RevoiceProcessor& p) : juce::AudioProcessorEditor 
     addAndMakeVisible (report);
 
     setResizable (true, true);
-    setResizeLimits (900, 600, 1600, 1100);
-    setSize (980, 640);
+    setResizeLimits (900, 740, 1600, 1200);
+    setSize (980, 760);
     startTimerHz (15);
 }
 
@@ -372,6 +449,13 @@ void RevoiceEditor::resized()
     auto st = sa.removeFromTop (26);
     strengthLabel.setBounds (st.removeFromLeft (70));
     strengthBox.setBounds (st);
+    sa.removeFromTop (8);
+    refLabel.setBounds (sa.removeFromTop (16));
+    refZone.setBounds (sa.removeFromTop (44)); sa.removeFromTop (4);
+    auto rb = sa.removeFromTop (24);
+    refClearBtn.setBounds (rb.removeFromRight (56)); rb.removeFromRight (4);
+    refLoadBtn.setBounds (rb); sa.removeFromTop (4);
+    refAmount.setBounds (sa.removeFromTop (24));
 
     auto wa = workflowArea.reduced (10);
     auto btns = wa.removeFromTop (30);
@@ -402,6 +486,11 @@ void RevoiceEditor::timerCallback()
     aBtn.setToggleState (listenA, juce::dontSendNotification);
     bBtn.setToggleState (! listenA, juce::dontSendNotification);
 
+    {
+        const auto* cur = proc.getReference().get();
+        if (cur != shownRef) { shownRef = cur; refZone.repaint(); }
+        refAmount.setEnabled (cur != nullptr); refClearBtn.setEnabled (cur != nullptr);
+    }
     auto& live = proc.getLiveEngine();
     const bool dfnReady = live.isModelReady();
     noiseKnob->setAvailable (dfnReady, "DeepFilterNet3 model or ONNX Runtime not loaded (see status).");

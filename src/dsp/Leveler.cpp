@@ -1,5 +1,6 @@
 #include "Leveler.h"
 #include "Resampler.h"
+#include <limits>
 
 namespace revoice
 {
@@ -78,6 +79,49 @@ void LiveLeveler::process (float* x, int n, float amount) noexcept
 }
 
 // ---------------------------------------------------------------- offline
+static void normaliseAndLimit (juce::AudioBuffer<float>& buf, double fsD, float targetLufs, float& minG, int& limited, float ceilingDb = kLimiterCeilingDb)
+{
+    const int C = buf.getNumChannels(), N = buf.getNumSamples();
+    const int fs = (int) std::lround (fsD);
+    // 3) normalise to the target loudness, then true-peak limit (4x oversampled peak detection)
+    const float lufs = integratedLoudness (buf.getArrayOfReadPointers(), C, N, fsD);
+    if (lufs > -69.0f && std::isfinite (targetLufs)) buf.applyGain (dbToGain (targetLufs - lufs));
+    std::vector<float> tp ((size_t) N, 0.0f);
+    for (int c = 0; c < C; ++c)
+    {
+        auto up = resampleOffline (buf.getReadPointer (c), N, fs, fs * 4);
+        for (int i = 0; i < N; ++i)
+            for (int j = 0; j < 4; ++j)
+                if ((size_t) (4 * i + j) < up.size()) tp[(size_t) i] = std::max (tp[(size_t) i], std::abs (up[(size_t) (4 * i + j)]));
+    }
+    const float ceiling = dbToGain (ceilingDb);
+    const int la = std::max (1, (int) (0.002 * fs));
+    std::vector<float> need ((size_t) N), gmin ((size_t) N), gg ((size_t) N);
+    for (int i = 0; i < N; ++i) need[(size_t) i] = tp[(size_t) i] > ceiling ? ceiling / tp[(size_t) i] : 1.0f;
+    for (int i = 0; i < N; ++i)
+    {
+        float m = 1.0f;
+        for (int j = std::max (0, i - la); j <= std::min (N - 1, i + la); ++j) m = std::min (m, need[(size_t) j]);
+        gmin[(size_t) i] = m;
+    }
+    const float aL = std::exp (-1.0f / (0.08f * fs));
+    float cur = 1.0f; minG = 1.0f; limited = 0;
+    for (int i = 0; i < N; ++i)
+    {
+        const float v = gmin[(size_t) i];
+        cur = v < cur ? v : aL * cur + (1 - aL) * v;
+        gg[(size_t) i] = cur;
+    }
+    for (int i = 0; i < N; ++i)   // short moving average, padded with unity gain at the edges
+    {
+        double s = 0.0;
+        for (int j = i - la / 2; j < i - la / 2 + la; ++j) s += (j >= 0 && j < N) ? gg[(size_t) j] : 1.0;
+        const float g = std::min ((float) (s / la), gmin[(size_t) i] > 0.999f ? 1.0f : (float) (s / la));
+        minG = std::min (minG, g); if (g < dbToGain (-1.0f)) ++limited;
+        for (int c = 0; c < C; ++c) { float* x = buf.getWritePointer (c); x[i] = clampv (x[i] * g, -ceiling, ceiling); }
+    }
+}
+
 void levelOffline (juce::AudioBuffer<float>& buf, double fsD, float amount, juce::String* report)
 {
     const int C = buf.getNumChannels(), N = buf.getNumSamples();
@@ -217,46 +261,157 @@ void levelOffline (juce::AudioBuffer<float>& buf, double fsD, float amount, juce
         for (int i = 0; i < N; ++i) { const float g = dbToGain (gr[(size_t) i]); for (int c = 0; c < C; ++c) buf.getWritePointer (c)[i] *= g; }
     }
 
-    // 3) normalise to the target loudness, then true-peak limit (4x oversampled peak detection)
-    const float lufs = integratedLoudness (buf.getArrayOfReadPointers(), C, N, fsD);
-    if (lufs > -69.0f) buf.applyGain (dbToGain (kLevelerTargetLufs - lufs));
-    std::vector<float> tp ((size_t) N, 0.0f);
-    for (int c = 0; c < C; ++c)
-    {
-        auto up = resampleOffline (buf.getReadPointer (c), N, fs, fs * 4);
-        for (int i = 0; i < N; ++i)
-            for (int j = 0; j < 4; ++j)
-                if ((size_t) (4 * i + j) < up.size()) tp[(size_t) i] = std::max (tp[(size_t) i], std::abs (up[(size_t) (4 * i + j)]));
-    }
-    const float ceiling = dbToGain (kLimiterCeilingDb);
-    const int la = std::max (1, (int) (0.002 * fs));
-    std::vector<float> need ((size_t) N), gmin ((size_t) N), gg ((size_t) N);
-    for (int i = 0; i < N; ++i) need[(size_t) i] = tp[(size_t) i] > ceiling ? ceiling / tp[(size_t) i] : 1.0f;
-    for (int i = 0; i < N; ++i)
-    {
-        float m = 1.0f;
-        for (int j = std::max (0, i - la); j <= std::min (N - 1, i + la); ++j) m = std::min (m, need[(size_t) j]);
-        gmin[(size_t) i] = m;
-    }
-    const float aL = std::exp (-1.0f / (0.08f * fs));
-    float cur = 1.0f, minG = 1.0f; int limited = 0;
-    for (int i = 0; i < N; ++i)
-    {
-        const float v = gmin[(size_t) i];
-        cur = v < cur ? v : aL * cur + (1 - aL) * v;
-        gg[(size_t) i] = cur;
-    }
-    for (int i = 0; i < N; ++i)   // short moving average, padded with unity gain at the edges
-    {
-        double s = 0.0;
-        for (int j = i - la / 2; j < i - la / 2 + la; ++j) s += (j >= 0 && j < N) ? gg[(size_t) j] : 1.0;
-        const float g = std::min ((float) (s / la), gmin[(size_t) i] > 0.999f ? 1.0f : (float) (s / la));
-        minG = std::min (minG, g); if (g < dbToGain (-1.0f)) ++limited;
-        for (int c = 0; c < C; ++c) { float* x = buf.getWritePointer (c); x[i] = clampv (x[i] * g, -ceiling, ceiling); }
-    }
+    float minG = 1.0f; int limited = 0;
+    normaliseAndLimit (buf, fsD, kLevelerTargetLufs, minG, limited);
     if (report != nullptr)
         *report = "Leveler: phrases and words to " + juce::String (kLevelerTargetLufs, 0) + " LUFS (word gain range "
                   + juce::String (wordRangeDb, 1) + " dB), compressor " + juce::String (compGr95, 1)
                   + " dB (95th pct), limiter max " + juce::String (gainToDb (minG), 1) + " dB (" + juce::String (100.0 * limited / N, 2) + " % of time > 1 dB)";
+}
+
+static float crestParts (const float* x, int n, double fsD, float& peakDb)
+{
+    peakDb = -150.0f;
+    const int fs = (int) std::lround (fsD);
+    if (n < fs / 10) return 0.0f;
+    const int w = std::max (1, fs / 20);
+    std::vector<float> env ((size_t) n);
+    double acc = 0.0;
+    for (int i = 0; i < n; ++i)
+    {
+        acc += (double) x[i] * x[i]; if (i >= w) acc -= (double) x[i - w] * x[i - w];
+        env[(size_t) i] = (float) std::sqrt (std::max (0.0, acc) / w);
+    }
+    const float emax = *std::max_element (env.begin(), env.end());
+    if (emax <= 0.0f) return 0.0f;
+    std::vector<float> pk; pk.reserve ((size_t) n / 2);
+    double ms = 0.0;
+    for (int i = 0; i < n; ++i)
+        if (env[(size_t) i] > emax * 0.05f) { pk.push_back (std::abs (x[i])); ms += (double) x[i] * x[i]; }
+    if (pk.empty() || ms <= 0.0) return 0.0f;
+    const size_t q = pk.size() * 999 / 1000;
+    std::nth_element (pk.begin(), pk.begin() + (long) q, pk.end());
+    peakDb = gainToDb (pk[q]);
+    return gainToDb (pk[q] / (float) std::sqrt (ms / (double) pk.size()));
+}
+
+float crestFactorDb (const float* x, int n, double fsD) { float p; return crestParts (x, n, fsD, p); }
+
+/** One look-ahead RMS compressor on all channels (non-causal: centred RMS detector, attack/release envelope,
+    zero-phase gain smoothing), threshold at a percentile of the vocal's 10 ms RMS. Offline only. */
+static void compressStage (juce::AudioBuffer<float>& buf, int fs, float pct, float ratio, float attS, float relS, float rmsMs)
+{
+    const int C = buf.getNumChannels(), N = buf.getNumSamples();
+    if (ratio <= 1.001f || N < 16) return;
+    std::vector<double> m2 ((size_t) N, 0.0), cs ((size_t) N + 1, 0.0);
+    for (int c = 0; c < C; ++c) { const float* x = buf.getReadPointer (c); for (int i = 0; i < N; ++i) m2[(size_t) i] += (double) x[i] * x[i] / C; }
+    for (int i = 0; i < N; ++i) cs[(size_t) i + 1] = cs[(size_t) i] + m2[(size_t) i];
+    auto centredRms = [&] (int i, int w)
+    {
+        const int lo = std::max (0, i - w / 2), hi = std::min (N, i - w / 2 + w);
+        return std::sqrt (std::max (0.0, cs[(size_t) hi] - cs[(size_t) lo]) / (double) w);
+    };
+    // threshold: percentile of the 10 ms RMS (dB) over the active part
+    std::vector<float> loud; loud.reserve ((size_t) N / 4);
+    {
+        const int w10 = std::max (1, fs / 100);
+        std::vector<float> e ((size_t) N);
+        float emax = -200.0f;
+        for (int i = 0; i < N; ++i) { e[(size_t) i] = gainToDb ((float) centredRms (i, w10), -180.0f); emax = std::max (emax, e[(size_t) i]); }
+        for (float v : e) if (v > emax - 40.0f) loud.push_back (v);
+    }
+    if (loud.empty()) return;
+    const size_t q = std::min (loud.size() - 1, (size_t) ((float) loud.size() * pct));
+    std::nth_element (loud.begin(), loud.begin() + (long) q, loud.end());
+    const float thr = loud[q];
+    const int w = std::max (1, (int) (rmsMs * 0.001f * (float) fs));
+    const double aA = std::exp (-1.0 / (attS * fs)), aR = std::exp (-1.0 / (relS * fs));
+    std::vector<double> gr ((size_t) N);
+    double envR = 0.0, envA = 0.0;
+    for (int i = 0; i < N; ++i)
+    {
+        const double e = centredRms (i, w);
+        envR = aR * envR + (1.0 - aR) * e;
+        envA = aA * envA + (1.0 - aA) * e;
+        const double lvl = 20.0 * std::log10 (std::max (envR, envA) + 1e-9);
+        gr[(size_t) i] = lvl > thr ? (thr - lvl) * (1.0 - 1.0 / ratio) : 0.0;
+    }
+    const double a = std::exp (-2.0 * 3.14159265358979 * 40.0 / fs);     // zero-phase 40 Hz smoothing of the gain
+    for (int i = 1; i < N; ++i) gr[(size_t) i] = a * gr[(size_t) i - 1] + (1.0 - a) * gr[(size_t) i];
+    for (int i = N - 2; i >= 0; --i) gr[(size_t) i] = a * gr[(size_t) i + 1] + (1.0 - a) * gr[(size_t) i];
+    for (int i = 0; i < N; ++i)
+    {
+        const float g = (float) std::pow (10.0, gr[(size_t) i] / 20.0);
+        for (int c = 0; c < C; ++c) buf.getWritePointer (c)[i] *= g;
+    }
+}
+
+static float monoCrest (const juce::AudioBuffer<float>& b, double fs, float* peakDb = nullptr)
+{
+    const int C = b.getNumChannels(), N = b.getNumSamples();
+    std::vector<float> m ((size_t) N, 0.0f);
+    for (int c = 0; c < C; ++c) juce::FloatVectorOperations::addWithMultiply (m.data(), b.getReadPointer (c), 1.0f / (float) C, N);
+    float p = 0.0f;
+    const float c = crestParts (m.data(), N, fs, p);
+    if (peakDb != nullptr) *peakDb = p;
+    return c;
+}
+
+void matchDynamicsOffline (juce::AudioBuffer<float>& buf, double fsD, float amount, float refCrestDb, float targetLufs, juce::String* report)
+{
+    const int C = buf.getNumChannels(), N = buf.getNumSamples();
+    const int fs = (int) std::lround (fsD);
+    if (amount <= 0.0f || C == 0 || N < fs) return;
+    const float before = monoCrest (buf, fsD);
+    const float inLufs = integratedLoudness (buf.getArrayOfReadPointers(), C, N, fsD);
+    if (inLufs < -69.0f) return;
+    auto apply = [&] (float s)
+    {
+        juce::AudioBuffer<float> t; t.makeCopyOf (buf);
+        compressStage (t, fs, 0.50f, 1.0f + 2.0f * s, 0.015f, 0.25f, 30.0f);   // slow: evens out syllables (3:1 at full)
+        compressStage (t, fs, 0.75f, 1.0f + 3.0f * s, 0.003f, 0.07f, 5.0f);    // fast: catches syllable peaks (4:1 at full)
+        return t;
+    };
+    // only as much as it takes to reach the reference's peak-to-average ratio (never more than `amount`)
+    float s = 0.0f;
+    if (before > refCrestDb + 0.3f)
+    {
+        auto full = apply (amount);
+        if (monoCrest (full, fsD) >= refCrestDb) s = amount;
+        else
+        {
+            float lo = 0.0f, hi = amount;
+            for (int it = 0; it < 6; ++it)
+            {
+                const float mid = 0.5f * (lo + hi);
+                auto t = apply (mid);
+                if (monoCrest (t, fsD) > refCrestDb) lo = mid; else hi = mid;
+            }
+            s = 0.5f * (lo + hi);
+        }
+    }
+    if (s > 0.0f)
+    {
+        auto t = apply (s);
+        for (int c = 0; c < C; ++c) buf.copyFrom (c, 0, t, c, 0, N);
+    }
+    // normalise, then look-ahead true-peak limit; if the compressors could not reach the reference's
+    // peak-to-average ratio, the limiter ceiling moves down to shave the remaining spikes (as a mastered
+    // reference acapella has them shaved), never more than 6 dB below the -1 dBFS ceiling
+    float minG = 1.0f; int limited = 0;
+    {
+        const float tgt = std::isfinite (targetLufs) ? targetLufs : inLufs;
+        buf.applyGain (dbToGain (tgt - integratedLoudness (buf.getArrayOfReadPointers(), C, N, fsD)));
+    }
+    float peakDb = 0.0f;
+    const float crestNow = monoCrest (buf, fsD, &peakDb);
+    const float want = refCrestDb + (1.0f - amount) * std::max (0.0f, crestNow - refCrestDb);
+    float ceilingDb = kLimiterCeilingDb;
+    if (crestNow > want + 0.2f) ceilingDb = clampv (peakDb - (crestNow - want), kLimiterCeilingDb - 6.0f, kLimiterCeilingDb);
+    normaliseAndLimit (buf, fsD, std::numeric_limits<float>::quiet_NaN(), minG, limited, ceilingDb);
+    if (report != nullptr)
+        *report = "Reference dynamics: crest " + juce::String (before, 1) + " -> " + juce::String (monoCrest (buf, fsD), 1)
+                  + " dB (reference " + juce::String (refCrestDb, 1) + "), compression amount " + juce::String (s * 100.0f, 0)
+                  + " %, peak ceiling " + juce::String (ceilingDb, 1) + " dBFS, limiter max " + juce::String (gainToDb (minG), 1) + " dB";
 }
 } // namespace revoice

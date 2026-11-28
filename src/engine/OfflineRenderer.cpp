@@ -112,7 +112,10 @@ bool OfflineRenderer::render (const OfflineJob& job, juce::AudioBuffer<float>& o
         chains.back()->prepare (cfg, st);
         if (c == 0) rep.add ("Models: " + st);
         chains.back()->getMic().setCustomCurve (job.customCurve);
-        chains.back()->setParams (job.params);
+        ChainParams cp = job.params;
+        cp.reference = job.reference.get();
+        if (cp.reference == nullptr) cp.refMatch = 0.0f;
+        chains.back()->setParams (cp);
         trips[(size_t) c].prepare (fs, chains.back()->getLatency(), 4096);
     }
     const int H = chains[0]->getBlockSize();
@@ -205,7 +208,36 @@ bool OfflineRenderer::render (const OfflineJob& job, juce::AudioBuffer<float>& o
 
     // ---------------- pass 2: chain at 48 kHz, then back to host rate
     out.setSize (C, n);
-    const float base = deep ? 0.6f : 0.05f;
+    const bool useRef = job.reference != nullptr && job.params.refMatch > 0.0f;
+    // the adaptive EQ (Vocal Detail / Reference Match) is measured over the whole take first, so it is right from
+    // the first note: an analysis pass, then the real pass seeded with the whole-take spectrum (held fixed)
+    const bool twoPass = job.params.detail > 0.0f || useRef;
+    float base = deep ? 0.6f : 0.05f;
+    if (twoPass)
+    {
+        const float span = (0.98f - base) * 0.4f;
+        for (int c = 0; c < C; ++c)
+        {
+            auto& chain = *chains[(size_t) c];
+            std::vector<float> y48 ((size_t) H);
+            const float* ext = rec48.getNumChannels() > c ? rec48.getReadPointer (c) : nullptr;
+            for (int pos = 0; pos + H <= len48; pos += H)
+            {
+                chain.process (x48[(size_t) c].data() + pos, y48.data(), H, ext != nullptr ? ext + pos : nullptr);
+                if ((pos / H) % 64 == 0
+                    && ! prog (base + span * ((float) c + (float) pos / (float) len48) / (float) C, "Analysing channel " + juce::String (c + 1)))
+                    return false;
+            }
+            const auto st = chain.exportAdaptiveState();
+            chain.reset();
+            chain.importAdaptiveState (st, true);
+            if (c == 0 && useRef && chain.getVoiceF0() > 0.0f)
+                rep.add ("Reference Match: \"" + job.reference->name + "\" at " + juce::String (job.params.refMatch * 100.0f, 0)
+                         + " %, voice f0 " + juce::String (chain.getVoiceF0(), 0) + " Hz vs reference " + juce::String (job.reference->f0, 0) + " Hz");
+        }
+        rep.add ("Adaptive EQ measured over the whole take (two-pass render)");
+        base += span;
+    }
     for (int c = 0; c < C; ++c)
     {
         auto& chain = *chains[(size_t) c];
@@ -241,6 +273,14 @@ bool OfflineRenderer::render (const OfflineJob& job, juce::AudioBuffer<float>& o
         prog (0.99f, "Levelling");
         juce::String lr;
         levelOffline (out, job.sampleRate, job.params.leveler, &lr);
+        rep.add (lr);
+    }
+    if (useRef)
+    {
+        prog (0.995f, "Matching reference dynamics");
+        juce::String lr;
+        matchDynamicsOffline (out, job.sampleRate, job.params.refMatch, job.reference->crestDb,
+                              job.params.leveler > 0.0f ? kLevelerTargetLufs : std::numeric_limits<float>::quiet_NaN(), &lr);
         rep.add (lr);
     }
     const double secs = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;

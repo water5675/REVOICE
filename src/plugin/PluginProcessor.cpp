@@ -76,6 +76,8 @@ ChainParams RevoiceProcessor::currentChainParams() const noexcept
     p.leveler = param (pid::leveler) * 0.01f;
     p.strength = (int) param (pid::strength);
     p.micProfile = (int) param (pid::mic);
+    p.reference = refRaw.load();
+    p.refMatch = p.reference != nullptr ? param (pid::refMatch) * 0.01f : 0.0f;
     return p;
 }
 
@@ -341,6 +343,7 @@ bool RevoiceProcessor::reconstruct (juce::String& why)
     job.deep.generative = param (pid::generative) > 0.5f;
     job.deep.device = job.preferGpu ? "cuda" : "auto";
     job.deep.strength = job.params.strength;
+    job.reference = reference;
     if (job.mode == OfflineMode::DeepRestore && ! DeepRestoreClient::isAvailable (why)) return false;
 
     previewing = false;
@@ -394,6 +397,41 @@ bool RevoiceProcessor::exportWav (const juce::File& f, bool alsoOriginal, juce::
         if (! write (of, orig, "REVOICE original capture (unaltered)")) { err = "Could not write " + of.getFullPathName(); return false; }
     }
     return true;
+}
+
+void RevoiceProcessor::setReference (std::shared_ptr<const ReferenceProfile> r)
+{
+    if (r != nullptr && (refKeepAlive.empty() || refKeepAlive.back() != r))
+    {
+        refKeepAlive.push_back (r);
+        if (refKeepAlive.size() > 16) refKeepAlive.erase (refKeepAlive.begin());   // older ones: no thread can still hold them
+    }
+    reference = r;
+    refRaw = r.get();
+    live.params().store (currentChainParams());
+}
+
+bool RevoiceProcessor::loadReference (const juce::File& f, juce::String& err)
+{
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+    if (r == nullptr) { err = "Can't read " + f.getFileName() + " (supported: WAV, AIFF, FLAC, OGG, MP3)."; return false; }
+    const auto len = (int) std::min<juce::int64> (r->lengthInSamples, (juce::int64) (r->sampleRate * 300.0));
+    if (len < (int) r->sampleRate * 3) { err = "Reference is too short (needs at least 3 s of vocal)."; return false; }
+    juce::AudioBuffer<float> src ((int) r->numChannels, len);
+    r->read (&src, 0, len, 0, true, true);
+    auto prof = ReferenceProfile::analyse (src, r->sampleRate, f.getFileNameWithoutExtension());
+    if (prof == nullptr) { err = "No vocal found in " + f.getFileName() + "."; return false; }
+    setReference (prof);
+    if (param (pid::refMatch) <= 0.0f)
+        if (auto* p = apvts.getParameter (pid::refMatch)) p->setValueNotifyingHost (1.0f);
+    return true;
+}
+
+void RevoiceProcessor::clearReference()
+{
+    setReference (nullptr);
 }
 
 bool RevoiceProcessor::loadCustomMicCurve (const juce::File& csv, juce::String& err)
@@ -465,6 +503,7 @@ void RevoiceProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("customCurveCsv", customCurveCsv, nullptr);
     state.setProperty ("customCurveName", customCurveName, nullptr);
     state.setProperty ("program", currentProgram, nullptr);
+    state.setProperty ("referenceProfile", reference != nullptr ? juce::JSON::toString (reference->toVar(), true) : juce::String(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
@@ -477,7 +516,10 @@ void RevoiceProcessor::setStateInformation (const void* data, int sizeInBytes)
             customCurveCsv = vt.getProperty ("customCurveCsv", "").toString();
             customCurveName = vt.getProperty ("customCurveName", "").toString();
             currentProgram = (int) vt.getProperty ("program", 0);
+            const auto refJson = vt.getProperty ("referenceProfile", "").toString();
+            vt.removeProperty ("referenceProfile", nullptr);
             apvts.replaceState (vt);
+            setReference (refJson.isNotEmpty() ? ReferenceProfile::fromVar (juce::JSON::parse (refJson)) : nullptr);
             if (customCurveCsv.isNotEmpty()) live.setMicCustomCurve (parseResponseCsv (customCurveCsv));
         }
 }

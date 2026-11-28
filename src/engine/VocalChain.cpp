@@ -186,6 +186,7 @@ void VocalChain::process (const float* in, float* out, int n, const float* exter
     // stronger reconstruction lets the neural stages move further from the noisy input (pitch/artifact checks stay on)
     sp.identity = p.identity * (p.strength >= 2 ? 0.35f : p.strength == 1 ? 0.6f : 1.0f);
     sp.identityGuard = dfnOk || rsrc != nullptr;
+    sp.refMatch = p.refMatch; sp.reference = p.reference;
     spectral.setParams (sp);
     spectral.process (y.data(), ref.data(), ys.data(), n, pr);
 

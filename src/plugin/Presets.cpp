@@ -35,7 +35,7 @@ void applyFactoryPreset (juce::AudioProcessorValueTreeState& apvts, int index)
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
         {
             const auto id = rp->getParameterID();
-            if (id == pid::mode || id == pid::abSelect || id == pid::useGpu) continue;  // workflow, not tone
+            if (id == pid::mode || id == pid::abSelect || id == pid::useGpu || id == pid::refMatch) continue;  // workflow / reference, not tone
             rp->setValueNotifyingHost (rp->getDefaultValue());
         }
     for (auto& [id, v] : all[(size_t) index].values)

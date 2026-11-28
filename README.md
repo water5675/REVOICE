@@ -22,6 +22,7 @@ Everything runs locally. No paid APIs.
 | **Voice Identity** | Limits how far neural stages may change strong vocal bands relative to your recording. |
 | **Breath Preservation** | Breath detector that caps noise suppression on breaths. |
 | **Leveler** | Rides every phrase to the same loudness (−18 LUFS), gentle 3:1 compression, −1 dB peak limiter. Studio/Deep Restore level with look-ahead over the whole take. |
+| **Reference Match** | Drop an acapella you like onto the *Reference Match* box. REVOICE measures its tone curve (25 third-octave bands), sibilance peaks, peak-to-average ratio (crest), median pitch and codec bandwidth — only those numbers are stored (in the project), never the audio. Your vocal is then matched to it: the adaptive EQ moves toward the reference's curve (cuts to −24 dB, boosts up to +11 dB above 200 Hz, never lifts noise, never above the reference's own bandwidth), with a **voice-aware low end** (the reference curve below 400 Hz is shifted by the pitch difference between the two singers, so a deeper voice keeps its body), and the de-esser targets the reference's sibilance peaks. In Studio / Deep Restore a two-stage look-ahead compressor (slow 3:1, fast 4:1) and peak limiter bring the crest factor to the reference's — only as hard as needed. No effects, no reverb, no pitch changes. The slider blends from 0 % (off) to 100 %. |
 | **Microphone Profile** | Character curves (Modern Condenser, Warm Tube, Vintage Studio, Broadcast Dynamic, Transparent) or your own **measured CSV**. These are approximations, not emulations of specific microphones — see [docs/MIC_PROFILES.md](docs/MIC_PROFILES.md). |
 | **Dry/Wet, Input, Output** | Time-aligned mix and gain. |
 | **A / B + Level-matched** | A = original, B = REVOICE; B is gain-matched to A's loudness (running K-weighted in Live, BS.1770 integrated in Preview). |
@@ -38,6 +39,9 @@ Everything runs locally. No paid APIs.
 FL Studio's browser) onto the plugin window, or use *Load file…*. It becomes the take (resampled to
 the session rate if needed), the plugin switches to Studio, and you press *Reconstruct*. When it's
 done, drag the **"Drag result into FL"** handle onto the playlist, or use *Export WAV*.
+
+Studio and Deep Restore measure the whole take before rendering (two-pass), so the adaptive EQ of
+Vocal Detail / Reference Match is right from the first note instead of settling over a few seconds.
 
 The original capture is never modified; Export can write it next to the processed file.
 Exports have exactly the captured length and sample alignment (32-bit float WAV, BWF time reference).

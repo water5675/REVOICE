@@ -13,6 +13,7 @@ inline constexpr const char* harmonic     = "harmonicRecovery";
 inline constexpr const char* identity     = "identity";
 inline constexpr const char* breath       = "breath";
 inline constexpr const char* leveler      = "leveler";
+inline constexpr const char* refMatch     = "referenceMatch";
 inline constexpr const char* strength     = "reconStrength";
 inline constexpr const char* mic          = "micProfile";
 inline constexpr const char* dryWet       = "dryWet";

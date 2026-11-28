@@ -34,4 +34,12 @@ private:
 
 /** Offline (non-causal, centred windows) version used after Studio / Deep Restore renders. */
 void levelOffline (juce::AudioBuffer<float>& buf, double fs, float amount, juce::String* report = nullptr);
+
+/** Peak-to-average ratio of a vocal (99.9th-percentile |x| over the RMS of its active parts), dB. */
+float crestFactorDb (const float* x, int n, double fs);
+
+/** Reference Match smoothness (offline): slow + fast RMS compression, only as strong as needed to bring the
+    vocal's crest factor down to the reference's (scaled by amount), then normalise to targetLufs
+    (NaN = keep the input loudness) and true-peak limit at -1 dBFS. No other processing. */
+void matchDynamicsOffline (juce::AudioBuffer<float>& buf, double fs, float amount, float refCrestDb, float targetLufs, juce::String* report = nullptr);
 } // namespace revoice

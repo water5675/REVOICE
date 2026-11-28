@@ -5,6 +5,8 @@
 //   revoice_cli render --in noisy.wav --out out.wav [--mode studio|deep|live] [--block 256]
 //                      [--noise 60] [--recon 70] [--dereverb 0] [--declip 0] [--deharsh 0] [--detail 0]
 //                      [--harmonic 0] [--identity 70] [--breath 60] [--mic 0] [--gpu]
+//                      [--leveler 0] [--strength 0] [--reference ref.wav] [--refmatch 100]
+//   revoice_cli refinfo --in ref.wav        (prints the Reference Match profile)
 #include <juce_audio_formats/juce_audio_formats.h>
 #include "engine/OfflineRenderer.h"
 #include "engine/LiveEngine.h"
@@ -297,6 +299,98 @@ static void testMicProfiles()
     }
 }
 
+
+// synthetic "vocal": harmonic series with a spectral tilt (dB/octave), syllable gating, light noise floor
+static std::vector<float> synthVocal (int n, float f0, float tiltDbOct, unsigned seed)
+{
+    std::vector<float> x ((size_t) n, 0.0f);
+    juce::Random rng ((juce::int64) seed);
+    for (int k = 1; k * f0 < 16000.0f; ++k)
+    {
+        const float a = 0.1f * dbToGain (tiltDbOct * std::log2 ((float) k));
+        const float ph = rng.nextFloat() * 6.283f;
+        const double w = 6.283185307179586 * f0 * k / 48000.0;
+        for (int i = 0; i < n; ++i) x[(size_t) i] += a * (float) std::sin (std::fmod (w * i, 6.283185307179586) + ph);
+    }
+    for (int i = 0; i < n; ++i)
+    {
+        const float t = std::fmod ((float) i / 48000.0f, 0.33f);
+        const float env = t < 0.25f ? std::sin (3.14159f * t / 0.25f) * (0.6f + 0.4f * std::sin ((float) i * 0.00007f)) : 0.0f;
+        x[(size_t) i] = x[(size_t) i] * env + 0.00003f * (rng.nextFloat() * 2.0f - 1.0f);
+    }
+    return x;
+}
+
+static void testReferenceMatch()
+{
+    const int n = 48000 * 8;
+    auto toBuf = [] (const std::vector<float>& v) { juce::AudioBuffer<float> b (1, (int) v.size()); b.copyFrom (0, 0, v.data(), (int) v.size()); return b; };
+    const auto dull = synthVocal (n, 140.0f, -7.0f, 1), bright = synthVocal (n, 180.0f, -3.5f, 2);
+    auto refP = ReferenceProfile::analyse (toBuf (bright), 48000.0, "bright");
+    auto ourP = ReferenceProfile::analyse (toBuf (dull), 48000.0, "dull");
+    check (refP != nullptr && ourP != nullptr && std::abs (refP->f0 - 180.0f) < 10.0f,
+           "reference profile: f0 " + juce::String (refP != nullptr ? refP->f0 : 0.0f, 1) + " Hz (180 expected)");
+    if (refP == nullptr || ourP == nullptr) return;
+    auto rt = ReferenceProfile::fromVar (juce::JSON::parse (juce::JSON::toString (refP->toVar())));
+    bool same = rt != nullptr && std::abs (rt->crestDb - refP->crestDb) < 1e-3f && std::abs (rt->sibP95 - refP->sibP95) < 1e-3f;
+    for (int b = 0; same && b < ReferenceProfile::kBands; ++b) same = std::abs (rt->curveDb[(size_t) b] - refP->curveDb[(size_t) b]) < 1e-3f;
+    check (same, "reference profile survives the plugin-state round trip (JSON)");
+
+    // spectral stage: two-pass (whole-take analysis, then frozen) match toward the reference
+    auto run = [&] (float amt, const ReferenceProfile* r)
+    {
+        SpectralVocalProcessor sp; sp.prepare (11, 512);
+        SpectralVocalProcessor::Params prm; prm.identityGuard = false; prm.refMatch = amt; prm.reference = r;
+        sp.setParams (prm);
+        std::vector<float> y ((size_t) n);
+        PitchTracker::Result pr; pr.voiced = true; pr.f0 = 140.0f;
+        const int m = n / 512 * 512;
+        sp.process (dull.data(), dull.data(), y.data(), m, pr);
+        const auto st = sp.exportAdaptiveState();
+        sp.reset(); sp.importAdaptiveState (st, true);
+        sp.process (dull.data(), dull.data(), y.data(), m, pr);
+        const int L = sp.getLatency();
+        std::vector<float> al ((size_t) (m - L));
+        for (int i = 0; i < m - L; ++i) al[(size_t) i] = y[(size_t) (i + L)];
+        return al;
+    };
+    auto err = [&] (const ReferenceProfile& p)
+    {
+        double e = 0; int c = 0;
+        for (int b = 0; b < ReferenceProfile::kBands; ++b)
+        {
+            const float f = ReferenceProfile::bandCentres()[b];
+            if (f >= 1000.0f && f <= 10000.0f) { e += std::abs (p.curveDb[(size_t) b] - refP->curveDb[(size_t) b]); ++c; }
+        }
+        return (float) (e / c);
+    };
+    const auto off = run (1.0f, nullptr);
+    check (snrDb (std::vector<float> (dull.begin(), dull.begin() + (long) off.size()), off, 4096, (int) off.size() - 4096) > 60.0f,
+           "Reference Match with no reference loaded is transparent");
+    const auto y = run (1.0f, refP.get());
+    auto outP = ReferenceProfile::analyse (toBuf (y), 48000.0, "out");
+    const float e0 = err (*ourP), e1 = outP != nullptr ? err (*outP) : 99.0f;
+    if (juce::SystemStats::getEnvironmentVariable ("REVOICE_DEBUG", {}) == "1" && outP != nullptr)
+        for (int b = 0; b < ReferenceProfile::kBands; ++b)
+            std::printf ("  %6.0f ref %+6.1f in %+6.1f out %+6.1f\n", ReferenceProfile::bandCentres()[b], refP->curveDb[(size_t) b], ourP->curveDb[(size_t) b], outP->curveDb[(size_t) b]);
+    check (e1 < e0 * 0.65f && e1 < 3.0f, "Reference Match EQ: 1-10 kHz tone-curve error " + juce::String (e0, 1) + " -> " + juce::String (e1, 1) + " dB");
+
+    // dynamics: brings the crest factor to the reference's, keeps the loudness
+    {
+        auto b = toBuf (dull);
+        for (int i = 0; i < n; ++i) if ((i / 4800) % 7 == 3) b.getWritePointer (0)[i] *= 2.5f;   // uneven syllables
+        const float c0 = crestFactorDb (b.getReadPointer (0), n, 48000.0);
+        const float l0 = integratedLoudness (b.getArrayOfReadPointers(), 1, n, 48000.0);
+        const float target = c0 - 3.0f;
+        matchDynamicsOffline (b, 48000.0, 1.0f, target, std::numeric_limits<float>::quiet_NaN());
+        const float c1 = crestFactorDb (b.getReadPointer (0), n, 48000.0);
+        const float l1 = integratedLoudness (b.getArrayOfReadPointers(), 1, n, 48000.0);
+        check (std::abs (c1 - target) < 1.0f && std::abs (l1 - l0) < 0.5f,
+               "Reference dynamics: crest " + juce::String (c0, 1) + " -> " + juce::String (c1, 1) + " dB (target " + juce::String (target, 1)
+               + "), loudness " + juce::String (l0, 1) + " -> " + juce::String (l1, 1) + " LUFS");
+    }
+}
+
 static int runSelfTest()
 {
     testStft();
@@ -307,6 +401,7 @@ static int runSelfTest()
     testSpectralTransparency();
     testBwe();
     testMicProfiles();
+    testReferenceMatch();
     for (int fs : { 44100, 48000, 96000 }) testLiveAlignment (fs);
     std::printf ("\n%d failure(s)\n", failures);
     return failures == 0 ? 0 : 1;
@@ -350,6 +445,15 @@ int main (int argc, char** argv)
         std::printf ("%s hop=%d latency=%d errors=%d\n", st.toRawUTF8(), hop, d.getLatency(), errors);
         return errors == 0 ? 0 : 1;
     }
+    if (cmd == "refinfo")
+    {
+        juce::AudioBuffer<float> in; double fs = 0;
+        if (! readWav (juce::File::getCurrentWorkingDirectory().getChildFile (opt ("in", "")), in, fs)) { std::printf ("cannot read\n"); return 1; }
+        auto pr = ReferenceProfile::analyse (in, fs, "ref");
+        if (pr == nullptr) { std::printf ("analysis failed\n"); return 1; }
+        std::printf ("%s\n", juce::JSON::toString (pr->toVar(), true).toRawUTF8());
+        return 0;
+    }
     if (cmd == "render")
     {
         juce::AudioBuffer<float> in; double fs = 0;
@@ -362,6 +466,15 @@ int main (int argc, char** argv)
         p.deHarsh = pct ("deharsh", 0); p.detail = pct ("detail", 0); p.harmonic = pct ("harmonic", 0); p.identity = pct ("identity", 0.7f);
         p.breath = pct ("breath", 0.6f); p.leveler = pct ("leveler", 0.0f); p.strength = opt ("strength", "0").getIntValue(); p.micProfile = opt ("mic", "0").getIntValue();
         const auto mode = opt ("mode", "studio");
+        std::shared_ptr<const ReferenceProfile> refProf;
+        if (opt ("reference", "").isNotEmpty())
+        {
+            juce::AudioBuffer<float> rb; double rfs = 0;
+            if (! readWav (juce::File::getCurrentWorkingDirectory().getChildFile (opt ("reference", "")), rb, rfs)) { std::printf ("cannot read reference\n"); return 1; }
+            refProf = ReferenceProfile::analyse (rb, rfs, "reference");
+            if (refProf == nullptr) { std::printf ("reference analysis failed\n"); return 1; }
+            p.reference = refProf.get(); p.refMatch = pct ("refmatch", 1.0f);
+        }
         juce::AudioBuffer<float> out; juce::String report;
         ModelManager::get().rescan();
         if (mode == "live")
@@ -378,6 +491,7 @@ int main (int argc, char** argv)
         {
             OfflineJob job; job.input = in; job.sampleRate = fs; job.params = p; job.preferGpu = has ("gpu");
             job.mode = mode == "deep" ? OfflineMode::DeepRestore : OfflineMode::Studio;
+            job.reference = refProf;
             if (! OfflineRenderer::render (job, out, report, nullptr)) { std::printf ("render failed: %s\n", report.toRawUTF8()); return 1; }
         }
         if (out.getNumSamples() != in.getNumSamples()) { std::printf ("LENGTH MISMATCH\n"); return 1; }

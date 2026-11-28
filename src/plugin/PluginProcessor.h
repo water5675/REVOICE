@@ -59,6 +59,11 @@ public:
     juce::String getLastReport() const { return lastReport; }
     bool loadCustomMicCurve (const juce::File& csv, juce::String& err);
     juce::String getCustomCurveName() const { return customCurveName; }
+    /** Reference Match: measure an acapella you like (tone balance, sibilance, smoothness, pitch range).
+        Only the measurements are kept (in the plugin state), never the audio. Message thread. */
+    bool loadReference (const juce::File& f, juce::String& err);
+    void clearReference();
+    std::shared_ptr<const ReferenceProfile> getReference() const { return reference; }
 
     // ---------------------------------------------------------------- status for the UI
     LiveEngine& getLiveEngine() noexcept { return live; }
@@ -104,6 +109,10 @@ private:
     juce::String customCurveName;
     juce::String sourceName;
     juce::String customCurveCsv;
+    void setReference (std::shared_ptr<const ReferenceProfile> r);
+    std::shared_ptr<const ReferenceProfile> reference;                    // message thread
+    std::vector<std::shared_ptr<const ReferenceProfile>> refKeepAlive;    // never freed while a thread may use it
+    std::atomic<const ReferenceProfile*> refRaw { nullptr };              // what the audio / render threads read
     bool wasRendering = false;
     bool lastGpu = false;
 };

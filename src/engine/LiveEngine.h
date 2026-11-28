@@ -9,18 +9,21 @@ namespace revoice
 struct AtomicChainParams
 {
     std::atomic<float> aiRecon { 0.7f }, noiseRemoval { 0.6f }, deReverb { 0 }, deClip { 0 }, deHarsh { 0 },
-                       detail { 0 }, harmonic { 0 }, identity { 0.7f }, breath { 0.6f }, leveler { 0 };
+                       detail { 0 }, harmonic { 0 }, identity { 0.7f }, breath { 0.6f }, leveler { 0 }, refMatch { 0 };
     std::atomic<int> micProfile { 0 }, strength { 0 };
+    std::atomic<const ReferenceProfile*> reference { nullptr };
     void store (const ChainParams& p) noexcept
     {
         aiRecon = p.aiRecon; noiseRemoval = p.noiseRemoval; deReverb = p.deReverb; deClip = p.deClip; deHarsh = p.deHarsh;
         detail = p.detail; harmonic = p.harmonic; identity = p.identity; breath = p.breath; leveler = p.leveler; micProfile = p.micProfile; strength = p.strength;
+        refMatch = p.refMatch; reference = p.reference;
     }
     ChainParams load() const noexcept
     {
         ChainParams p;
         p.aiRecon = aiRecon; p.noiseRemoval = noiseRemoval; p.deReverb = deReverb; p.deClip = deClip; p.deHarsh = deHarsh;
         p.detail = detail; p.harmonic = harmonic; p.identity = identity; p.breath = breath; p.leveler = leveler; p.micProfile = micProfile; p.strength = strength;
+        p.refMatch = refMatch; p.reference = reference.load();
         return p;
     }
 };

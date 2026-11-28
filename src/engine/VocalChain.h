@@ -16,6 +16,8 @@ struct ChainParams
           detail = 0.0f, harmonic = 0.0f, identity = 0.7f, breath = 0.6f, leveler = 0.0f;
     int strength = 0;   // Reconstruction Strength: 0 normal, 1 strong, 2 maximum
     int micProfile = 0;
+    float refMatch = 0.0f;                        // Reference Match amount (0..1)
+    const ReferenceProfile* reference = nullptr;  // kept alive by the owner (never freed while in use)
 };
 
 struct ChainConfig
@@ -66,6 +68,9 @@ public:
     float getCutoffHz() const noexcept { return spectral.getDetectedCutoffHz(); }
     int64_t getDeclippedRuns() const noexcept { return declip.getRepairedRuns(); }
     juce::String debugDetail() const { return spectral.debugDetailCurve(); }
+    float getVoiceF0() const noexcept { return spectral.getVoiceF0(); }
+    SpectralVocalProcessor::AdaptiveState exportAdaptiveState() const { return spectral.exportAdaptiveState(); }
+    void importAdaptiveState (const SpectralVocalProcessor::AdaptiveState& s, bool freeze) { spectral.importAdaptiveState (s, freeze); }
 
     /** Latency the chain *will* have, computed from manifests without loading models. */
     static int predictLatency (bool offline);
