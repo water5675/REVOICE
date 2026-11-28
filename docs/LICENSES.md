@@ -6,7 +6,7 @@ Verified November 2026 against each project's repository / model card. Everythin
 |---|---|---|---|---|
 | JUCE 8.0.15 | plugin framework | **AGPLv3 or JUCE licence** (free *Starter* tier up to US$20k revenue/funding in the last 12 months, no splash screen) | linked | github.com/juce-framework/JUCE |
 | VST 3 SDK 3.8.0 (bundled with JUCE 8.0.15) | VST3 format | MIT (since 3.8.0) | linked | steinbergmedia.github.io/vst3_dev_portal |
-| ONNX Runtime 1.20.1 | neural inference (CPU / CUDA EP) | MIT | DLLs bundled | github.com/microsoft/onnxruntime |
+| ONNX Runtime (newest stable on NuGet at build time) | neural inference (CPU / CUDA EP) | MIT | DLLs bundled | NuGet `Microsoft.ML.OnnxRuntime` / `.Gpu.Windows` (the GitHub repo has returned 404 since Nov 2026) |
 | DeepFilterNet3 weights + code | Noise Removal (Live/Studio/Deep) | MIT OR Apache-2.0 | ONNX model bundled | github.com/Rikorose/DeepFilterNet |
 | torchDF streaming export (grazder/DeepFilterNet) | the streaming ONNX graph that is shipped | MIT OR Apache-2.0 (same repository licence) | ONNX model bundled | github.com/grazder/DeepFilterNet |
 | ClearerVoice-Studio code | Deep Restore engine | Apache-2.0 | installed by `install_engine.ps1` | github.com/modelscope/ClearerVoice-Studio |

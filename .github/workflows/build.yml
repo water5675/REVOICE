@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 env:
-  ORT_VERSION: "auto"   # newest stable ONNX Runtime with Linux, Windows CPU and Windows CUDA packages
+  ORT_VERSION: "auto"   # newest stable ONNX Runtime on NuGet with both CPU and CUDA (Windows) packages
 
 jobs:
   # --------------------------------------------------------------------------------------------
@@ -185,7 +185,7 @@ jobs:
             New-Item -ItemType Directory -Force -Path "$dst/Contents/Resources" | Out-Null
             Copy-Item -Recurse models "$dst/Contents/Resources/models"
             Copy-Item -Recurse engine_py "$dst/Contents/Resources/engine"
-            Copy-Item "$ort/LICENSE" "$dst/Contents/Resources/models/licenses/onnxruntime-LICENSE"
+            Get-ChildItem "$ort/LICENSE*" | Copy-Item -Destination "$dst/Contents/Resources/models/licenses/onnxruntime-LICENSE.txt"
             Copy-Item "$ort/ThirdPartyNotices.txt" "$dst/Contents/Resources/models/licenses/onnxruntime-ThirdPartyNotices.txt" -ErrorAction SilentlyContinue
             Copy-Item README.md, docs/INSTALL_WINDOWS.md, docs/LICENSES.md "out/$variant/"
             Compress-Archive -Path "out/$variant/*" -DestinationPath "REVOICE-Windows-$variant.zip" -Force
