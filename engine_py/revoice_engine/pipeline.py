@@ -7,6 +7,7 @@ recording is never modified (the plugin keeps it; this engine only sees a tempor
 """
 import logging
 import os
+import sys
 
 import numpy as np
 
@@ -53,6 +54,8 @@ class ClearerVoiceStage:
 
     def _run(self, x):
         import torch
+        if len(x) < 4800 or float(np.sqrt(np.mean(x.astype(np.float64) ** 2))) < 1e-5:
+            return x.astype(np.float32).copy()          # silence: nothing to enhance
         with torch.inference_mode():
             y = self.cv(x[None, :].astype(np.float32), False)
         return quality.fit_length(np.asarray(y, dtype=np.float32).reshape(-1), len(x))
@@ -105,6 +108,37 @@ class ClearerVoiceStage:
             _force_cpu(self.cv)
             self.on_cpu = True
         return self._chunked(x, 8.0)
+
+
+class IsolatedSR:
+    """Runs MossFormer2_SR_48K in a child process (revoice_engine.sr_worker): a native crash there
+    is contained, retried on the CPU, and finally skipped with the enhancement result kept."""
+    name = "MossFormer2_SR_48K"
+
+    def __init__(self, device, workdir, logf):
+        self.device, self.workdir, self.logf = device, workdir, logf
+        self.on_cpu = device == "cpu"
+
+    def __call__(self, x):
+        import subprocess
+        inp = os.path.join(self.workdir, "sr_in.npy"); outp = os.path.join(self.workdir, "sr_out.npy")
+        np.save(inp, x.astype(np.float32))
+        pkg_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        for dev in ([self.device, "cpu"] if self.device != "cpu" else ["cpu"]):
+            if os.path.exists(outp):
+                os.remove(outp)
+            log.info("super-resolution: starting isolated worker on %s", dev)
+            r = subprocess.run([sys.executable, "-m", "revoice_engine.sr_worker", inp, outp, dev, self.logf or os.devnull],
+                               cwd=os.getcwd(), env={**os.environ, "PYTHONPATH": pkg_root + os.pathsep + os.environ.get("PYTHONPATH", "")},
+                               creationflags=flags)
+            if r.returncode == 0 and os.path.exists(outp):
+                self.on_cpu = dev == "cpu"
+                return np.load(outp)
+            code = r.returncode & 0xFFFFFFFF
+            log.error("super-resolution worker on %s failed (exit 0x%08X%s)", dev, code,
+                      ", native crash - see stack dump above" if code == 0xC0000005 else "")
+        raise RuntimeError("super-resolution crashed on GPU and CPU")
 
 
 class GenerativeStage:
@@ -191,8 +225,8 @@ def restore(x, sr, opts, progress, cache_dir):
     se = ClearerVoiceStage("speech_enhancement", "MossFormer2_SE_48K"); report["models"].append("MossFormer2_SE_48K (Apache-2.0)")
     sr_stage = None
     if opts.get("super_resolution", True):
-        progress(0.08, "Loading MossFormer2_SR_48K")
-        sr_stage = ClearerVoiceStage("speech_super_resolution", "MossFormer2_SR_48K"); report["models"].append("MossFormer2_SR_48K (Apache-2.0)")
+        progress(0.08, "Preparing MossFormer2_SR_48K (isolated process)")
+        sr_stage = IsolatedSR(device, cache_dir, opts.get("log")); report["models"].append("MossFormer2_SR_48K (Apache-2.0)")
     gen = None
     if opts.get("generative", False):
         try:
