@@ -131,11 +131,15 @@ jobs:
       - name: Run the exported model through the C++ runtime (live + studio)
         env: { REVOICE_ALLOW_UNVALIDATED: "1" }
         run: |
-          mkdir cli && tar xzf cli-linux.tgz -C cli
+          mkdir -p cli && tar xzf "$(find . -name cli-linux.tgz | head -1)" -C cli
+          ls -la cli cli/models || true
+          mkdir -p cli/models
           python - <<'EOF'
-          import json
-          a = json.load(open("cli/models/manifest.json")); b = json.load(open("smoke/models/manifest.json"))
-          a["models"] += b["models"]; json.dump(a, open("cli/models/manifest.json", "w"), indent=2)
+          import json, os
+          p = "cli/models/manifest.json"
+          a = json.load(open(p)) if os.path.exists(p) else {"format": 1, "models": []}
+          b = json.load(open("smoke/models/manifest.json"))
+          a["models"] += b["models"]; json.dump(a, open(p, "w"), indent=2)
           EOF
           cp smoke/models/smoke.onnx cli/models/
           ./cli/revoice_cli info
