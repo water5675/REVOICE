@@ -52,8 +52,12 @@ def main():
 
     spec = torch.randn(1, 2, 1, N_BINS)
     h = model.initial_state(1)
-    torch.onnx.export(Streaming(model), (spec, h), str(onnx_path), input_names=["spec", "h_in"], output_names=["spec_out", "h_out"],
-                      dynamic_axes={"spec": {2: "T"}, "spec_out": {2: "T"}}, opset_version=17, do_constant_folding=True)
+    kw = dict(input_names=["spec", "h_in"], output_names=["spec_out", "h_out"],
+              dynamic_axes={"spec": {2: "T"}, "spec_out": {2: "T"}}, opset_version=17, do_constant_folding=True)
+    try:   # classic TorchScript exporter (GRU support is mature there)
+        torch.onnx.export(Streaming(model), (spec, h), str(onnx_path), dynamo=False, **kw)
+    except TypeError:   # older torch without the `dynamo` argument
+        torch.onnx.export(Streaming(model), (spec, h), str(onnx_path), **kw)
     onnx.checker.check_model(onnx.load(str(onnx_path)))
 
     # ---- parity: torch full sequence vs ORT streaming T=1

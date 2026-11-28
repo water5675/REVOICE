@@ -98,7 +98,7 @@ jobs:
         with: { python-version: "3.11" }
       - run: |
           pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy scipy soundfile pyyaml onnx onnxruntime
+          pip install numpy scipy soundfile pyyaml onnx onnxscript onnxruntime
       - name: Tiny training run on synthetic sung vocals
         run: |
           mkdir -p smoke/clean
