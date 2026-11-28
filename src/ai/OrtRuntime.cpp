@@ -113,7 +113,7 @@ bool OrtRuntime::ensureLoaded()
         return false;
     }
     Ort::InitApi (api);
-    version = base->GetVersionString();
+    version = juce::String (base->GetVersionString());
     try
     {
         envPtr = new Ort::Env (ORT_LOGGING_LEVEL_WARNING, "revoice");

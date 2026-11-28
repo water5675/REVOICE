@@ -63,14 +63,16 @@ bool StatefulOnnxStream::init (const ModelEntry& e, bool preferGpu, juce::String
         for (size_t i = 0; i < s.GetOutputCount(); ++i)
         {
             outNames.push_back (s.GetOutputNameAllocated (i, alloc).get());
-            outShapes.push_back (s.GetOutputTypeInfo (i).GetTensorTypeAndShapeInfo().GetShape());
+            Ort::TypeInfo ti = s.GetOutputTypeInfo (i);
+            outShapes.push_back (ti.GetTensorTypeAndShapeInfo().GetShape());
         }
         auto findOut = [&] (const std::string& n) { for (size_t i = 0; i < outNames.size(); ++i) if (outNames[i] == n) return (int) i; return -1; };
 
         for (size_t i = 0; i < s.GetInputCount(); ++i)
         {
             const std::string name = s.GetInputNameAllocated (i, alloc).get();
-            auto info = s.GetInputTypeInfo (i).GetTensorTypeAndShapeInfo();
+            Ort::TypeInfo typeInfo = s.GetInputTypeInfo (i);          // must outlive the tensor info view
+            auto info = typeInfo.GetTensorTypeAndShapeInfo();
             if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT) { err = "input " + juce::String (name) + " is not float32"; return false; }
             auto shape = info.GetShape();
             for (auto& d : shape) if (d < 0) d = 1;
