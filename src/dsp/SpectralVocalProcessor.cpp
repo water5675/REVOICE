@@ -63,7 +63,7 @@ void SpectralVocalProcessor::prepare (int fftOrder, int hop)
         binB0[(size_t) k] = b0; binW[(size_t) k] = clampv (w, 0.0f, 1.0f);
     }
     bandMain.assign ((size_t) nb, -120.0f); bandRef.assign ((size_t) nb, -120.0f);
-    refFloor.assign ((size_t) nb, -120.0f); ltMain.assign ((size_t) nb, -120.0f);
+    refFloor.assign ((size_t) nb, -120.0f); ltMain.assign ((size_t) nb, -120.0f); ltRef.assign ((size_t) nb, -120.0f);
     detailGain.assign ((size_t) nb, 0.0f); idCorr.assign ((size_t) nb, 0.0f); tmpBand.assign ((size_t) nb, 0.0f);
     refFloorT.assign ((size_t) nb, MinTracker());
     for (auto& t : refFloorT) t.prepare (std::max (1, (int) (frameRate * 0.19f)), 8, -60.0f);
@@ -91,6 +91,7 @@ void SpectralVocalProcessor::reset()
     std::fill (harshRed.begin(), harshRed.end(), 0.0f);
     std::fill (sHist.begin(), sHist.end(), 0.0f);
     std::fill (ltMain.begin(), ltMain.end(), -120.0f);
+    std::fill (ltRef.begin(), ltRef.end(), -120.0f);
     std::fill (detailGain.begin(), detailGain.end(), 0.0f);
     std::fill (idCorr.begin(), idCorr.end(), 0.0f);
     for (auto& t : refFloorT) t.prepare (std::max (1, (int) (frameRate * 0.19f)), 8, -60.0f);
@@ -169,12 +170,12 @@ void SpectralVocalProcessor::updateCutoff() noexcept
 {
     float lref = 0.0f; int cnt = 0;
     for (int b = 0; b < nb; ++b)
-        if (bandCenter[(size_t) b] >= 1000.0f && bandCenter[(size_t) b] <= 4000.0f) { lref += ltMain[(size_t) b]; ++cnt; }
+        if (bandCenter[(size_t) b] >= 1000.0f && bandCenter[(size_t) b] <= 4000.0f) { lref += ltRef[(size_t) b]; ++cnt; }
     if (cnt == 0 || activeFrames < (int64_t) (frameRate * 1.5f)) { bweActive = false; cutoffHz = 24000.0f; return; }
     lref /= (float) cnt;
     int top = -1;
     for (int b = 0; b < nb; ++b)
-        if (ltMain[(size_t) b] > lref - 35.0f) top = b;
+        if (ltRef[(size_t) b] > lref - 35.0f) top = b;
     const float fc = top >= 0 ? (float) bandEnd[(size_t) top] * binHz : 24000.0f;
     if (! bweActive && fc < 15000.0f && fc > 2500.0f) bweActive = true;
     else if (bweActive && (fc > 16500.0f || fc <= 2500.0f)) bweActive = false;
@@ -286,8 +287,12 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
     {
         if (active)
             for (int b = 0; b < nb; ++b)
+            {
                 ltMain[(size_t) b] = ltMain[(size_t) b] <= -119.0f ? bandMain[(size_t) b]
                                                                    : aLt * ltMain[(size_t) b] + (1.0f - aLt) * bandMain[(size_t) b];
+                ltRef[(size_t) b] = ltRef[(size_t) b] <= -119.0f ? bandRef[(size_t) b]
+                                                                 : aLt * ltRef[(size_t) b] + (1.0f - aLt) * bandRef[(size_t) b];
+            }
         if (++cutoffUpdateCounter >= (int) (frameRate * 0.5f)) { cutoffUpdateCounter = 0; updateCutoff(); }
 
         float norm = 0.0f; int cnt = 0;

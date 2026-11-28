@@ -32,13 +32,34 @@ from audio_utils import (load, save, si_sdr, multires_log_spectral_distance, cep
                          f0_metrics, lag_samples, integrated_lufs, match_loudness, resample)
 import baseline_dsp  # noqa: E402
 
-SETTINGS = {"noise": 70, "recon": 70, "declip": 60, "dereverb": 50, "deharsh": 30, "detail": 40,
-            "harmonic": 50, "identity": 70, "breath": 60, "mic": 0}
+BASE = {"noise": 0, "recon": 70, "declip": 0, "dereverb": 0, "deharsh": 0, "detail": 0,
+        "harmonic": 0, "identity": 70, "breath": 60, "mic": 0}
+# "nr"       : DeepFilterNet3 noise removal only (identical for every file)
+# "targeted" : the stage(s) a user would reach for on that problem (identical rule per degradation type)
+# "all"      : every stage on at once (stress test)
+TARGETED = {
+    "noisy": {"noise": 80},
+    "muffled": {"noise": 40, "detail": 60, "harmonic": 60},
+    "clipped": {"noise": 40, "declip": 80},
+    "reverberant": {"noise": 50, "dereverb": 60},
+    "phone": {"noise": 60, "detail": 50, "harmonic": 70},
+    "combined": {"noise": 70, "declip": 60, "dereverb": 50, "detail": 40, "harmonic": 50},
+}
+ALL = {"noise": 70, "declip": 60, "dereverb": 50, "deharsh": 30, "detail": 40, "harmonic": 50}
 
 
-def run_cli(cli, inp, out, mode):
+def settings_for(cfg, kind):
+    s = dict(BASE)
+    s.update({"nr": {"noise": 70}, "targeted": TARGETED.get(kind, {}), "all": ALL}[cfg])
+    return s
+
+
+SETTINGS = BASE
+
+
+def run_cli(cli, inp, out, mode, settings):
     cmd = [str(cli), "render", "--in", str(inp), "--out", str(out), "--mode", mode]
-    for k, v in SETTINGS.items():
+    for k, v in settings.items():
         cmd += [f"--{k}", str(v)]
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
@@ -118,11 +139,13 @@ def main():
         stem = inp.stem
         outputs = {"input": deg}
         logs = {}
-        f = args.out / f"{stem}__revoice_studio.wav"
-        logs["studio"] = run_cli(args.cli, inp, f, "studio"); outputs["revoice_studio"] = load(f)[0]
+        for cfg in ("nr", "targeted", "all"):
+            f = args.out / f"{stem}__revoice_studio_{cfg}.wav"
+            logs[f"studio_{cfg}"] = run_cli(args.cli, inp, f, "studio", settings_for(cfg, entry["kind"]))
+            outputs[f"revoice_studio_{cfg}"] = load(f)[0]
         if not args.skip_live:
-            f = args.out / f"{stem}__revoice_live.wav"
-            logs["live"] = run_cli(args.cli, inp, f, "live"); outputs["revoice_live"] = load(f)[0]
+            f = args.out / f"{stem}__revoice_live_targeted.wav"
+            logs["live"] = run_cli(args.cli, inp, f, "live", settings_for("targeted", entry["kind"])); outputs["revoice_live_targeted"] = load(f)[0]
         bl = np.stack([baseline_dsp.process(c, sr) for c in deg]); save(args.out / f"{stem}__dsp_baseline.wav", bl, sr)
         outputs["dsp_baseline"] = bl
 
@@ -152,9 +175,12 @@ def main():
     (args.out / "metrics.json").write_text(json.dumps(rows, indent=2))
 
     # ---- summary table: mean per degradation kind and condition
-    kinds = sorted({r["kind"] for r in rows}); conds = ["input", "dsp_baseline", "revoice_studio", "revoice_live"]
+    kinds = sorted({r["kind"] for r in rows}); conds = ["input", "dsp_baseline", "revoice_studio_nr", "revoice_studio_targeted", "revoice_live_targeted", "revoice_studio_all"]
     lines = ["# REVOICE evaluation report", "",
-             "Same settings for every file: " + ", ".join(f"{k}={v}" for k, v in SETTINGS.items()), "",
+             "Conditions: `nr` = DeepFilterNet3 noise removal only (70 %); `targeted` = the stages for that problem",
+             "(same rule for every file of a type): " + "; ".join(f"{k}: {v}" for k, v in TARGETED.items()) + "; `all` = every stage on.",
+             "Voice Identity 70 %, Breath 60 %, mic profile Transparent throughout.", ""]
+    lines += [
              "Higher SI-SDR is better; lower LSD / cepstral distance / pitch error is better. All outputs are compared",
              "with the clean reference at lag 0 (no re-alignment), so any timing error is penalised.", ""]
     for metric, nice in (("si_sdr", "SI-SDR (dB)"), ("lsd_db", "Log-spectral distance (dB)"), ("cepstral_dist_db", "Cepstral distance (dB, timbre/identity proxy)"),
@@ -169,8 +195,8 @@ def main():
         lines.append("")
     lines += ["## Structural checks (REVOICE outputs)", "", "All outputs: exact length, zero lag, finite." if not hard_fail else "\n".join("- FAIL " + h for h in hard_fail), ""]
     noisy = [r for r in rows if r["kind"] == "noisy" and r["sr"] == 48000 and r["channels"] == 1]
-    gain = np.mean([r["si_sdr"] for r in noisy if r["condition"] == "revoice_studio"]) - np.mean([r["si_sdr"] for r in noisy if r["condition"] == "input"])
-    lines += [f"Noisy-set SI-SDR gain (Studio vs. input): {gain:+.2f} dB", "",
+    gain = np.mean([r["si_sdr"] for r in noisy if r["condition"] == "revoice_studio_nr"]) - np.mean([r["si_sdr"] for r in noisy if r["condition"] == "input"])
+    lines += [f"Noisy-set SI-SDR gain (Studio, noise removal only, vs. input): {gain:+.2f} dB", "",
               "Listening test: open `listening/index.html` (loudness-matched, blind, randomised)."]
     (args.out / "REPORT.md").write_text("\n".join(lines))
     print("\n".join(lines))

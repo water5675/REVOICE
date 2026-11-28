@@ -60,7 +60,7 @@ private:
     std::vector<int> bandStart, bandEnd; std::vector<float> bandCenter;
     std::vector<int> binB0; std::vector<float> binW;
     int nb = 0;
-    std::vector<float> bandMain, bandRef, refFloor, ltMain, detailGain, idCorr, tmpBand;
+    std::vector<float> bandMain, bandRef, refFloor, ltMain, ltRef, detailGain, idCorr, tmpBand;
     std::vector<MinTracker> refFloorT;
     float harshLt = 0.0f; bool harshLtInit = false;
     float aDetail = 0.0f, aLt = 0.0f, aHarshLt = 0.0f, aIdAtt = 0.0f, aIdRel = 0.0f, aHarshAtt = 0.0f, aHarshRel = 0.0f, aRev = 0.0f, aPsd = 0.0f;
