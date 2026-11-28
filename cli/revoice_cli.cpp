@@ -316,6 +316,22 @@ int main (int argc, char** argv)
         juce::String why; std::printf ("Deep Restore engine: %s\n", DeepRestoreClient::isAvailable (why) ? "available" : why.toRawUTF8());
         return 0;
     }
+    if (cmd == "dfn")   // diagnostic: DeepFilterNet3 stream alone, frame in -> frame out (no chain)
+    {
+        juce::AudioBuffer<float> in; double fs = 0;
+        if (! readWav (juce::File::getCurrentWorkingDirectory().getChildFile (opt ("in", "")), in, fs) || (int) fs != 48000) { std::printf ("need 48 kHz wav\n"); return 1; }
+        ModelManager::get().rescan();
+        DeepFilterStream d; juce::String st;
+        if (! d.init (has ("gpu"), st)) { std::printf ("init failed: %s\n", st.toRawUTF8()); return 1; }
+        const int hop = d.getHop(), n = in.getNumSamples() / hop * hop;
+        juce::AudioBuffer<float> out (1, n);
+        int errors = 0;
+        for (int pos = 0; pos < n; pos += hop)
+            if (! d.processHop (in.getReadPointer (0) + pos, out.getWritePointer (0) + pos)) ++errors;
+        writeWav (juce::File::getCurrentWorkingDirectory().getChildFile (opt ("out", "dfn.wav")), out, 48000);
+        std::printf ("%s hop=%d latency=%d errors=%d\n", st.toRawUTF8(), hop, d.getLatency(), errors);
+        return errors == 0 ? 0 : 1;
+    }
     if (cmd == "render")
     {
         juce::AudioBuffer<float> in; double fs = 0;

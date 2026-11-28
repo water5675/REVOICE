@@ -67,6 +67,10 @@ jobs:
         run: build/revoice_cli_artefacts/Release/revoice_cli selftest
       - name: Model status
         run: build/revoice_cli_artefacts/Release/revoice_cli info
+      - name: DeepFilterNet3 parity (C++ runtime vs Python ONNX Runtime)
+        run: |
+          pip install numpy scipy soundfile onnxruntime
+          python tools/check_dfn_parity.py build/revoice_cli_artefacts/Release/revoice_cli models/denoiser_model.onnx dfn/assets/clean_freesound_33711.wav
       - name: Build degraded test set (muffled / noisy / clipped / reverberant / phone / combined)
         run: |
           pip install numpy scipy soundfile
