@@ -27,7 +27,7 @@ Everything runs locally. No paid APIs.
 
 ## Modes
 1. **Live** — low-latency restoration while recording. Inference runs on a background worker; the
-   latency (≈ 45–60 ms at 48 kHz, shown in the UI) is reported to FL Studio for compensation.
+   latency (measured ≈ 69 ms at 48 kHz with a 256-sample buffer; more with larger buffers; shown in the UI) is reported to FL Studio for compensation.
 2. **Studio** — *Capture* a take, *Reconstruct* it offline with larger analysis windows and longer
    de-clipping context, *Preview* in sync with the transport, *Export WAV*.
 3. **Deep Restore** — same workflow, reconstruction by the local Python engine (ClearerVoice-Studio

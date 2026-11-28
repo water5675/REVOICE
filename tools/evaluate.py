@@ -211,9 +211,13 @@ def main():
         lines.append(f"| {fname} | " + " | ".join(vals) + " |")
     lines.append("")
     lines += ["## Structural checks (REVOICE outputs)", "", "All outputs: exact length, zero lag, finite." if not hard_fail else "\n".join("- FAIL " + h for h in hard_fail), ""]
-    noisy = [r for r in rows if r["kind"] == "noisy" and r["sr"] == 48000 and r["channels"] == 1]
+    lines += ["Note: `synthetic_sung*` is a source-filter test tone (exact known f0, used for pitch/alignment checks).",
+              "DeepFilterNet3 is speech-trained and treats it largely as noise (see `dfn_model_only`); REVOICE's",
+              "artifact detector / identity guard then fall back to the input. Judge denoising quality on real vocals",
+              "(`speech_dfn` and anything you add in tests/audio/clean), not on the synthetic tone.", ""]
+    noisy = [r for r in rows if r["kind"] == "noisy" and r["sr"] == 48000 and r["channels"] == 1 and not r["file"].startswith("synthetic")]
     gain = np.mean([r["si_sdr"] for r in noisy if r["condition"] == "revoice_studio_nr"]) - np.mean([r["si_sdr"] for r in noisy if r["condition"] == "input"])
-    lines += [f"Noisy-set SI-SDR gain (Studio, noise removal only, vs. input): {gain:+.2f} dB", "",
+    lines += [f"Real-vocal noisy-set SI-SDR gain (Studio, noise removal only, vs. input): {gain:+.2f} dB", "",
               "Listening test: open `listening/index.html` (loudness-matched, blind, randomised)."]
     (args.out / "REPORT.md").write_text("\n".join(lines))
     print("\n".join(lines))
