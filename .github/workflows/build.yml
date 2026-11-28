@@ -158,9 +158,14 @@ jobs:
         run: |
           $v = $env:ORT_VERSION
           Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v$v/onnxruntime-win-x64-$v.zip" -OutFile ort-cpu.zip
-          Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v$v/onnxruntime-win-x64-gpu-$v.zip" -OutFile ort-gpu.zip
-          Expand-Archive ort-cpu.zip -DestinationPath . ; Rename-Item "onnxruntime-win-x64-$v" ort-cpu
-          Expand-Archive ort-gpu.zip -DestinationPath . ; Rename-Item "onnxruntime-win-x64-gpu-$v" ort-gpu
+          # GPU package naming varies between releases (e.g. -gpu- vs -gpu_cuda12-): look it up
+          $rel = Invoke-RestMethod -Headers @{ Authorization = "Bearer ${{ github.token }}" } "https://api.github.com/repos/microsoft/onnxruntime/releases/tags/v$v"
+          $gpu = $rel.assets | Where-Object { $_.name -match '^onnxruntime-win-x64-gpu.*\.zip$' } | Sort-Object { if ($_.name -match 'cuda12') { 0 } else { 1 } } | Select-Object -First 1
+          Write-Host "GPU package: $($gpu.name)"
+          Invoke-WebRequest $gpu.browser_download_url -OutFile ort-gpu.zip
+          Expand-Archive ort-cpu.zip -DestinationPath ort-cpu-x ; Move-Item (Get-ChildItem ort-cpu-x | Select-Object -First 1).FullName ort-cpu
+          Expand-Archive ort-gpu.zip -DestinationPath ort-gpu-x ; Move-Item (Get-ChildItem ort-gpu-x | Select-Object -First 1).FullName ort-gpu
+          Get-ChildItem ort-gpu/lib
       - name: Configure
         run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DREVOICE_ORT_INCLUDE_DIR="${{ github.workspace }}/ort-gpu/include"
       - name: Build VST3 + CLI
