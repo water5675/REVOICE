@@ -156,7 +156,7 @@ jobs:
           python tools/fetch_ort.py ${{ env.ORT_VERSION }} win-cpu ort-cpu
           python tools/fetch_ort.py ${{ env.ORT_VERSION }} win-gpu ort-gpu
       - name: Configure
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DREVOICE_ORT_INCLUDE_DIR="${{ github.workspace }}/ort-gpu/include"
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DREVOICE_ORT_INCLUDE_DIR="${{ github.workspace }}/ort-gpu/include"
       - name: Build VST3 + CLI
         run: cmake --build build --config Release --target REVOICE_VST3 revoice_cli --parallel
       - name: Windows runtime test (DLL loading, model inference, alignment)
