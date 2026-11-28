@@ -1,8 +1,11 @@
 # Installing REVOICE on Windows 11 (FL Studio)
 
-1. Download **REVOICE-Windows-CPU.zip** (smaller) or **REVOICE-Windows-CUDA.zip** (NVIDIA GPU
-   support) from the GitHub Releases page or the Actions run artifacts.
-2. Extract and copy the whole **`REVOICE.vst3`** folder to
+Easiest: run **REVOICE-Setup-CPU.exe** (or **REVOICE-Setup-CUDA.exe** for NVIDIA GPUs) from the
+GitHub Releases page; it installs `REVOICE.vst3` into your VST3 folder. Then do step 3.
+
+Manual alternative:
+1. Download **REVOICE-Windows-CPU.zip** or **REVOICE-Windows-CUDA.zip**.
+2. Extract and copy the whole **`REVOICE.vst3`** folder (that folder *is* the VST3 plugin) to
    `C:\Program Files\Common Files\VST3\`
    (keep the folder intact: it contains the plugin, ONNX Runtime and the models).
 3. FL Studio: *Options > Manage plugins > Find installed plugins*, then load REVOICE on the mixer

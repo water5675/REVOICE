@@ -198,6 +198,17 @@ jobs:
             Copy-Item README.md, docs/INSTALL_WINDOWS.md, docs/LICENSES.md "out/$variant/"
             Compress-Archive -Path "out/$variant/*" -DestinationPath "REVOICE-Windows-$variant.zip" -Force
           }
+      - name: Installers (put REVOICE.vst3 straight into C:\Program Files\Common Files\VST3)
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          foreach ($variant in @("CPU", "CUDA")) {
+            & $iscc "/DVariant=$variant" "/DSrcDir=${{ github.workspace }}\out\$variant" installer\revoice.iss
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          Get-ChildItem REVOICE-Setup-*.exe
       - uses: actions/upload-artifact@v4
         with: { name: REVOICE-Windows-CPU, path: REVOICE-Windows-CPU.zip }
       - uses: actions/upload-artifact@v4
@@ -210,5 +221,7 @@ jobs:
           name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('REVOICE build {0}', github.run_number) }}
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
           files: |
+            REVOICE-Setup-CPU.exe
+            REVOICE-Setup-CUDA.exe
             REVOICE-Windows-CPU.zip
             REVOICE-Windows-CUDA.zip
