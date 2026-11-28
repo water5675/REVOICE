@@ -146,6 +146,15 @@ def main():
         if not args.skip_live:
             f = args.out / f"{stem}__revoice_live_targeted.wav"
             logs["live"] = run_cli(args.cli, inp, f, "live", settings_for("targeted", entry["kind"])); outputs["revoice_live_targeted"] = load(f)[0]
+        if sr == 48000 and deg.shape[0] == 1:
+            # the bare DeepFilterNet3 model (no REVOICE chain), latency-compensated: isolates chain effects
+            f = args.out / f"{stem}__dfn_model_only.wav"
+            r = subprocess.run([str(args.cli), "dfn", "--in", str(inp), "--out", str(f)], capture_output=True, text=True)
+            if r.returncode == 0:
+                lat = int(r.stdout.split("latency=")[1].split()[0])
+                y = load(f)[0][0]
+                y = np.concatenate([y[lat:], np.zeros(n - len(y[lat:]), np.float32)])[:n]
+                outputs["dfn_model_only"] = y[None]
         bl = np.stack([baseline_dsp.process(c, sr) for c in deg]); save(args.out / f"{stem}__dsp_baseline.wav", bl, sr)
         outputs["dsp_baseline"] = bl
 
@@ -175,7 +184,7 @@ def main():
     (args.out / "metrics.json").write_text(json.dumps(rows, indent=2))
 
     # ---- summary table: mean per degradation kind and condition
-    kinds = sorted({r["kind"] for r in rows}); conds = ["input", "dsp_baseline", "revoice_studio_nr", "revoice_studio_targeted", "revoice_live_targeted", "revoice_studio_all"]
+    kinds = sorted({r["kind"] for r in rows}); conds = ["input", "dsp_baseline", "dfn_model_only", "revoice_studio_nr", "revoice_studio_targeted", "revoice_live_targeted", "revoice_studio_all"]
     lines = ["# REVOICE evaluation report", "",
              "Conditions: `nr` = DeepFilterNet3 noise removal only (70 %); `targeted` = the stages for that problem",
              "(same rule for every file of a type): " + "; ".join(f"{k}: {v}" for k, v in TARGETED.items()) + "; `all` = every stage on.",
@@ -193,6 +202,14 @@ def main():
                 vals.append(f"{np.mean(v):.2f}" if v else "-")
             lines.append(f"| {k} | " + " | ".join(vals) + " |")
         lines.append("")
+    lines += ["## Per-file SI-SDR (dB)", "", "| file | " + " | ".join(conds) + " |", "|---|" + "---|" * len(conds)]
+    for fname in sorted({r["file"] for r in rows}):
+        vals = []
+        for c in conds:
+            v = [r["si_sdr"] for r in rows if r["file"] == fname and r["condition"] == c]
+            vals.append(f"{v[0]:.2f}" if v else "-")
+        lines.append(f"| {fname} | " + " | ".join(vals) + " |")
+    lines.append("")
     lines += ["## Structural checks (REVOICE outputs)", "", "All outputs: exact length, zero lag, finite." if not hard_fail else "\n".join("- FAIL " + h for h in hard_fail), ""]
     noisy = [r for r in rows if r["kind"] == "noisy" and r["sr"] == 48000 and r["channels"] == 1]
     gain = np.mean([r["si_sdr"] for r in noisy if r["condition"] == "revoice_studio_nr"]) - np.mean([r["si_sdr"] for r in noisy if r["condition"] == "input"])
