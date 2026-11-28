@@ -184,11 +184,22 @@ bool OfflineRenderer::render (const OfflineJob& job, juce::AudioBuffer<float>& o
     }
     else if (job.params.strength >= 1)
     {
-        // Studio: pre-clean with DeepFilterNet3 so the chain's own pass works on an already-denoised signal
-        prog (0.04f, "Extra noise-removal pass");
+        // Studio Strong/Maximum: a doubly-denoised version becomes the AI reconstruction. It enters the chain as the
+        // reconstruction branch, so the artifact detector and identity guard still compare it with the ORIGINAL take.
+        prog (0.04f, "Strong reconstruction: two noise-removal passes");
+        rec48.setSize (C, len48);
         bool ok = true;
-        for (int c = 0; c < C; ++c) ok = dfnPassOffline (x48[(size_t) c], job.preferGpu) && ok;
-        rep.add (ok ? "Strength: extra DeepFilterNet3 pass" : "Strength: DeepFilterNet3 unavailable for the extra pass");
+        const int passes = job.params.strength >= 2 ? 3 : 2;
+        for (int c = 0; c < C; ++c)
+        {
+            std::vector<float> v (x48[(size_t) c]);
+            if (job.params.deClip > 0.0f) Declipper::processOffline (v.data(), len48, job.params.deClip);
+            for (int p = 0; p < passes && ok; ++p) ok = dfnPassOffline (v, job.preferGpu);
+            std::copy (v.begin(), v.end(), rec48.getWritePointer (c));
+        }
+        if (! ok) rec48.setSize (0, 0);
+        rep.add (ok ? "Strength: " + juce::String (passes) + " DeepFilterNet3 passes used as the reconstruction"
+                    : "Strength: DeepFilterNet3 unavailable - normal processing");
     }
     rep.add ("Reconstruction strength: " + juce::String (job.params.strength >= 2 ? "Maximum" : job.params.strength == 1 ? "Strong" : "Normal"));
 
@@ -200,7 +211,7 @@ bool OfflineRenderer::render (const OfflineJob& job, juce::AudioBuffer<float>& o
         auto& chain = *chains[(size_t) c];
         std::vector<float> y48 ((size_t) H), host ((size_t) trips[(size_t) c].maxHostFor (H) + 8);
         std::vector<float> yh; yh.reserve ((size_t) total + 4096);
-        const float* ext = deep ? rec48.getReadPointer (c) : nullptr;
+        const float* ext = rec48.getNumChannels() > c ? rec48.getReadPointer (c) : nullptr;
         for (int pos = 0; pos + H <= len48; pos += H)
         {
             chain.process (x48[(size_t) c].data() + pos, y48.data(), H, ext != nullptr ? ext + pos : nullptr);

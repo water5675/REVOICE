@@ -66,13 +66,14 @@ void LiveLeveler::process (float* x, int n, float amount) noexcept
         peakWin[(size_t) dpos] = std::abs (v);
         float pk = 0.0f;
         for (float p : peakWin) pk = std::max (pk, p);
-        const float need = pk > ceiling ? ceiling / pk : 1.0f;
+        // the limiter only works when the Leveler is on: de-clipping restores peaks above the clip level on purpose
+        const float need = (amount > 0.0f && pk > ceiling) ? ceiling / pk : 1.0f;
         limGain = need < limGain ? need : aLimRel * limGain + (1.0f - aLimRel) * need;
         const int rd = (dpos + 1) % size;           // oldest sample = L samples ago
         const float out = delay[(size_t) rd] * limGain;
         delay[(size_t) dpos] = v;
         dpos = rd;
-        x[i] = clampv (out, -ceiling, ceiling);
+        x[i] = amount > 0.0f ? clampv (out, -ceiling, ceiling) : out;
     }
 }
 

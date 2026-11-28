@@ -408,7 +408,12 @@ void RevoiceEditor::timerCallback()
     juce::String recWhy;
     bool recOk = false;
     if (mode == ProcessingMode::DeepRestore) recOk = DeepRestoreClient::isAvailable (recWhy);
-    else { recOk = live.isReconModelReady(); recWhy = "No validated REVOICE reconstruction model installed (train one with training/, or use Deep Restore)."; }
+    else
+    {
+        const bool strongStudio = mode == ProcessingMode::Studio && (int) proc.apvts.getRawParameterValue (pid::strength)->load() >= 1 && dfnReady;
+        recOk = live.isReconModelReady() || strongStudio;
+        recWhy = "Needs a trained REVOICE model, Deep Restore, or Studio mode with Strength set to Strong/Maximum.";
+    }
     aiKnob->setAvailable (recOk, recWhy);
 
     const bool offline = mode != ProcessingMode::Live;
