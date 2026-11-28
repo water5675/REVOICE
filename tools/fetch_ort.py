@@ -17,6 +17,32 @@ import zipfile
 from pathlib import Path
 
 ver, kind, out = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+
+
+def _get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "revoice-ci", "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        return r.read()
+
+
+if ver == "auto":
+    # newest stable release that ships the Linux CPU, Windows CPU and Windows CUDA packages
+    rels = json.loads(_get("https://api.github.com/repos/microsoft/onnxruntime/releases?per_page=30"))
+    for r in rels:
+        if r.get("prerelease") or r.get("draft"):
+            continue
+        v = r["tag_name"].lstrip("v")
+        names = {a["name"] for a in r.get("assets", [])}
+        has = lambda pats: any(re.match(p, n) for p in pats for n in names)
+        e = re.escape(v)
+        if has([rf"^onnxruntime-linux-x64-{e}\.tgz$"]) and has([rf"^onnxruntime-win-x64-{e}\.zip$"]) \
+                and has([rf"^onnxruntime-win-x64-gpu(_cuda12)?-{e}\.zip$"]):
+            ver = v
+            break
+    else:
+        sys.exit("no suitable ONNX Runtime release found")
+    print("resolved ONNX Runtime version:", ver)
+
 patterns = {
     "linux": [rf"^onnxruntime-linux-x64-{re.escape(ver)}\.tgz$"],
     "win-cpu": [rf"^onnxruntime-win-x64-{re.escape(ver)}\.zip$"],

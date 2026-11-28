@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 env:
-  ORT_VERSION: "1.20.1"
+  ORT_VERSION: "auto"   # newest stable ONNX Runtime with Linux, Windows CPU and Windows CUDA packages
 
 jobs:
   # --------------------------------------------------------------------------------------------
@@ -24,7 +24,7 @@ jobs:
         with: { python-version: "3.11" }
       - name: Fetch DeepFilterNet (torchDF streaming export + test assets)
         run: git clone --depth 1 https://github.com/grazder/DeepFilterNet.git dfn
-      - run: pip install "onnxruntime==${ORT_VERSION}" numpy scipy soundfile
+      - run: pip install onnxruntime numpy scipy soundfile
       - name: Extract, measure latency, validate quality, write manifest
         run: python tools/prepare_models.py --dfn-repo dfn --out build-models
       - uses: actions/upload-artifact@v4
@@ -94,7 +94,7 @@ jobs:
         with: { python-version: "3.11" }
       - run: |
           pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          pip install numpy scipy soundfile pyyaml onnx "onnxruntime==${ORT_VERSION}"
+          pip install numpy scipy soundfile pyyaml onnx onnxruntime
       - name: Tiny training run on synthetic sung vocals
         run: |
           mkdir -p smoke/clean
