@@ -1,0 +1,13 @@
+build/
+build-*/
+out/
+*.zip
+tests/data/
+tests/results/
+tests/generative_eval/
+models/*.onnx
+runs/
+__pycache__/
+*.pyc
+.vs/
+.vscode/

@@ -1,0 +1,76 @@
+#include "Presets.h"
+#include "Parameters.h"
+#include "../ai/OrtRuntime.h"
+
+namespace revoice
+{
+const std::vector<FactoryPreset>& factoryPresets()
+{
+    using namespace pid;
+    // Values are in parameter units (% / dB / choice index). Unlisted parameters reset to defaults.
+    static const std::vector<FactoryPreset> p {
+        { "Default", {} },
+        { "Rap - Close Mic", { { noise, 65 }, { aiRecon, 70 }, { deClip, 40 }, { deHarsh, 35 }, { detail, 30 }, { identity, 80 }, { breath, 50 } } },
+        { "Singing - Airy", { { noise, 55 }, { aiRecon, 60 }, { deReverb, 20 }, { deHarsh, 25 }, { detail, 45 }, { harmonic, 40 }, { identity, 75 }, { breath, 80 }, { mic, 1 } } },
+        { "Melodic Rap", { { noise, 60 }, { aiRecon, 65 }, { deClip, 30 }, { deHarsh, 30 }, { detail, 35 }, { identity, 80 }, { breath, 60 } } },
+        { "Harmonies / Stacks", { { noise, 50 }, { aiRecon, 50 }, { deHarsh, 40 }, { detail, 20 }, { identity, 90 }, { breath, 40 } } },
+        { "Ad-libs (keep FX)", { { noise, 40 }, { aiRecon, 40 }, { deClip, 20 }, { identity, 95 }, { breath, 70 }, { dryWet, 85 } } },
+        { "Phone Demo Rescue", { { noise, 80 }, { aiRecon, 85 }, { deClip, 60 }, { deReverb, 40 }, { deHarsh, 30 }, { detail, 60 }, { harmonic, 70 }, { identity, 65 }, { mode, 2 } } },
+        { "Untreated Room", { { noise, 60 }, { aiRecon, 60 }, { deReverb, 65 }, { detail, 25 }, { identity, 75 }, { breath, 60 } } },
+    };
+    return p;
+}
+
+void applyFactoryPreset (juce::AudioProcessorValueTreeState& apvts, int index)
+{
+    const auto& all = factoryPresets();
+    if (index < 0 || index >= (int) all.size()) return;
+    for (auto* p : apvts.processor.getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+        {
+            const auto id = rp->getParameterID();
+            if (id == pid::mode || id == pid::abSelect || id == pid::useGpu) continue;  // workflow, not tone
+            rp->setValueNotifyingHost (rp->getDefaultValue());
+        }
+    for (auto& [id, v] : all[(size_t) index].values)
+        if (auto* rp = apvts.getParameter (id))
+            rp->setValueNotifyingHost (rp->convertTo0to1 (v));
+}
+
+juce::File userPresetFolder()
+{
+    auto d = getUserDataFolder().getChildFile ("Presets");
+    d.createDirectory();
+    return d;
+}
+
+bool saveUserPreset (juce::AudioProcessorValueTreeState& apvts, const juce::String& name)
+{
+    auto state = apvts.copyState();
+    if (auto xml = state.createXml())
+        return xml->writeTo (userPresetFolder().getChildFile (juce::File::createLegalFileName (name) + ".revoicepreset"));
+    return false;
+}
+
+bool loadUserPreset (juce::AudioProcessorValueTreeState& apvts, const juce::File& f)
+{
+    auto xml = juce::XmlDocument::parse (f);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
+    auto vt = juce::ValueTree::fromXml (*xml);
+    for (auto* p : apvts.processor.getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+        {
+            if (rp->getParameterID() == pid::abSelect) continue;
+            auto child = vt.getChildWithProperty ("id", rp->getParameterID());
+            if (child.isValid()) rp->setValueNotifyingHost (rp->convertTo0to1 ((float) child.getProperty ("value")));
+        }
+    return true;
+}
+
+juce::Array<juce::File> listUserPresets()
+{
+    auto files = userPresetFolder().findChildFiles (juce::File::findFiles, false, "*.revoicepreset");
+    files.sort();
+    return files;
+}
+} // namespace revoice

@@ -1,0 +1,212 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  ORT_VERSION: "1.20.1"
+
+jobs:
+  # --------------------------------------------------------------------------------------------
+  models:
+    name: Prepare & validate pretrained models
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: Fetch DeepFilterNet (torchDF streaming export + test assets)
+        run: git clone --depth 1 https://github.com/grazder/DeepFilterNet.git dfn
+      - run: pip install "onnxruntime==${ORT_VERSION}" numpy scipy soundfile
+      - name: Extract, measure latency, validate quality, write manifest
+        run: python tools/prepare_models.py --dfn-repo dfn --out build-models
+      - uses: actions/upload-artifact@v4
+        with: { name: models, path: build-models }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dfn-assets
+          path: |
+            dfn/assets/clean_freesound_33711.wav
+            dfn/assets/noise_freesound_2530.wav
+            dfn/assets/rir_sim_1001_w11.7_l2.6_h2.5_rt60_0.7919.wav
+
+  # --------------------------------------------------------------------------------------------
+  test-linux:
+    name: Engine tests + degraded-vocal evaluation (Linux)
+    needs: models
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxext-dev libfreetype-dev libfontconfig1-dev
+      - uses: actions/download-artifact@v4
+        with: { name: models, path: models }
+      - uses: actions/download-artifact@v4
+        with: { name: dfn-assets, path: dfn/assets }
+      - name: ONNX Runtime (Linux, CPU)
+        run: |
+          curl -sSL -o ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz
+          tar xzf ort.tgz && mv onnxruntime-linux-x64-${ORT_VERSION} ort
+      - name: Build revoice_cli
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DREVOICE_BUILD_PLUGIN=OFF -DREVOICE_ORT_INCLUDE_DIR=$PWD/ort/include
+          cmake --build build --target revoice_cli -j4
+          BIN=build/revoice_cli_artefacts/Release
+          cp -L ort/lib/libonnxruntime.so $BIN/libonnxruntime.so
+          cp -r models $BIN/models
+      - name: Self-tests (DSP, alignment @44.1/48/96 kHz, live bridge)
+        run: build/revoice_cli_artefacts/Release/revoice_cli selftest
+      - name: Model status
+        run: build/revoice_cli_artefacts/Release/revoice_cli info
+      - name: Build degraded test set (muffled / noisy / clipped / reverberant / phone / combined)
+        run: |
+          pip install numpy scipy soundfile
+          python tools/make_test_vocals.py --dfn-repo dfn --out tests/data
+      - name: Evaluate REVOICE (Studio + Live) vs conventional DSP, build level-matched listening kit
+        run: |
+          python tools/evaluate.py --cli build/revoice_cli_artefacts/Release/revoice_cli --data tests/data --out tests/results
+          cat tests/results/REPORT.md >> $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: REVOICE-test-report, path: tests/results }
+      - name: Package CLI for downstream jobs
+        run: tar czf cli-linux.tgz -C build/revoice_cli_artefacts/Release revoice_cli libonnxruntime.so models
+      - uses: actions/upload-artifact@v4
+        with: { name: cli-linux, path: cli-linux.tgz }
+
+  # --------------------------------------------------------------------------------------------
+  training-smoke:
+    name: Training pipeline smoke test (degrade -> train -> export ONNX -> C++ runtime)
+    needs: test-linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: |
+          pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install numpy scipy soundfile pyyaml onnx "onnxruntime==${ORT_VERSION}"
+      - name: Tiny training run on synthetic sung vocals
+        run: |
+          mkdir -p smoke/clean
+          python - <<'EOF'
+          import sys; sys.path.insert(0, "tools")
+          from make_test_vocals import synth_sung_vocal
+          from audio_utils import save
+          for i, notes in enumerate([(220,247,262,294), (110,123,131,147), (330,294,262,247), (196,220,247,262)]):
+              x, _ = synth_sung_vocal(6.0, notes, seed=i); save(f"smoke/clean/v{i}.wav", x, 48000)
+          EOF
+          cat > smoke/cfg.yaml <<'EOF'
+          dim: 32
+          n_blocks: 1
+          segment_seconds: 1.0
+          items_per_epoch: 16
+          batch_size: 4
+          workers: 0
+          epochs: 2
+          lr: 0.001
+          amp: false
+          loss: { w_mrstft: 1.0, w_wave: 2.0, w_cspec: 1.0, w_pitch: 2.0, w_identity: 0.5, identity_model: cepstral }
+          degrade: {}
+          EOF
+          cd training
+          python -m revoice_train.train --config ../smoke/cfg.yaml --clean ../smoke/clean --out ../smoke/run
+          python -m revoice_train.validate --ckpt ../smoke/run/last.pt --clean ../smoke/clean --items 8 || echo "gate not passed (expected for a 2-epoch smoke model)"
+          python -m revoice_train.export_onnx --ckpt ../smoke/run/last.pt --models-dir ../smoke/models --name smoke
+      - uses: actions/download-artifact@v4
+        with: { name: cli-linux, path: . }
+      - name: Run the exported model through the C++ runtime (live + studio)
+        env: { REVOICE_ALLOW_UNVALIDATED: "1" }
+        run: |
+          mkdir cli && tar xzf cli-linux.tgz -C cli
+          python - <<'EOF'
+          import json
+          a = json.load(open("cli/models/manifest.json")); b = json.load(open("smoke/models/manifest.json"))
+          a["models"] += b["models"]; json.dump(a, open("cli/models/manifest.json", "w"), indent=2)
+          EOF
+          cp smoke/models/smoke.onnx cli/models/
+          ./cli/revoice_cli info
+          ./cli/revoice_cli render --in smoke/clean/v0.wav --out smoke/out_studio.wav --mode studio --recon 100
+          ./cli/revoice_cli render --in smoke/clean/v0.wav --out smoke/out_live.wav --mode live --recon 100
+      - uses: actions/upload-artifact@v4
+        with: { name: training-smoke, path: smoke }
+
+  # --------------------------------------------------------------------------------------------
+  build-windows:
+    name: Windows VST3
+    needs: models
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: models, path: models }
+      - uses: actions/download-artifact@v4
+        with: { name: dfn-assets, path: dfn/assets }
+      - name: ONNX Runtime (CPU + CUDA packages)
+        shell: pwsh
+        run: |
+          $v = $env:ORT_VERSION
+          Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v$v/onnxruntime-win-x64-$v.zip" -OutFile ort-cpu.zip
+          Invoke-WebRequest "https://github.com/microsoft/onnxruntime/releases/download/v$v/onnxruntime-win-x64-gpu-$v.zip" -OutFile ort-gpu.zip
+          Expand-Archive ort-cpu.zip -DestinationPath . ; Rename-Item "onnxruntime-win-x64-$v" ort-cpu
+          Expand-Archive ort-gpu.zip -DestinationPath . ; Rename-Item "onnxruntime-win-x64-gpu-$v" ort-gpu
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release -DREVOICE_ORT_INCLUDE_DIR="${{ github.workspace }}/ort-gpu/include"
+      - name: Build VST3 + CLI
+        run: cmake --build build --config Release --target REVOICE_VST3 revoice_cli --parallel
+      - name: Windows runtime test (DLL loading, model inference, alignment)
+        shell: pwsh
+        run: |
+          $bin = "build/revoice_cli_artefacts/Release"
+          Copy-Item ort-cpu/lib/onnxruntime.dll $bin/
+          Copy-Item -Recurse models $bin/models
+          & "$bin/revoice_cli.exe" info
+          & "$bin/revoice_cli.exe" selftest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$bin/revoice_cli.exe" render --in dfn/assets/clean_freesound_33711.wav --out win_studio.wav --mode studio
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & "$bin/revoice_cli.exe" render --in dfn/assets/clean_freesound_33711.wav --out win_live.wav --mode live
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Package (CPU and CUDA variants)
+        shell: pwsh
+        run: |
+          foreach ($variant in @("CPU", "CUDA")) {
+            $dst = "out/$variant/REVOICE.vst3"
+            New-Item -ItemType Directory -Force -Path "out/$variant" | Out-Null
+            Copy-Item -Recurse build/REVOICE_artefacts/Release/VST3/REVOICE.vst3 $dst
+            $bin = "$dst/Contents/x86_64-win"
+            $ort = if ($variant -eq "CUDA") { "ort-gpu" } else { "ort-cpu" }
+            Get-ChildItem "$ort/lib/*.dll" | Copy-Item -Destination $bin
+            New-Item -ItemType Directory -Force -Path "$dst/Contents/Resources" | Out-Null
+            Copy-Item -Recurse models "$dst/Contents/Resources/models"
+            Copy-Item -Recurse engine_py "$dst/Contents/Resources/engine"
+            Copy-Item "$ort/LICENSE" "$dst/Contents/Resources/models/licenses/onnxruntime-LICENSE"
+            Copy-Item "$ort/ThirdPartyNotices.txt" "$dst/Contents/Resources/models/licenses/onnxruntime-ThirdPartyNotices.txt" -ErrorAction SilentlyContinue
+            Copy-Item README.md, docs/INSTALL_WINDOWS.md, docs/LICENSES.md "out/$variant/"
+            Compress-Archive -Path "out/$variant/*" -DestinationPath "REVOICE-Windows-$variant.zip" -Force
+          }
+      - uses: actions/upload-artifact@v4
+        with: { name: REVOICE-Windows-CPU, path: REVOICE-Windows-CPU.zip }
+      - uses: actions/upload-artifact@v4
+        with: { name: REVOICE-Windows-CUDA, path: REVOICE-Windows-CUDA.zip }
+      - name: Release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('build-{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('REVOICE build {0}', github.run_number) }}
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          files: |
+            REVOICE-Windows-CPU.zip
+            REVOICE-Windows-CUDA.zip

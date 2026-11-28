@@ -1,0 +1,30 @@
+# RevoiceNet training configuration
+dim: 96
+n_blocks: 2
+segment_seconds: 3.0
+items_per_epoch: 20000
+batch_size: 16
+workers: 8
+epochs: 120
+lr: 0.0006
+amp: true
+
+loss:
+  w_mrstft: 1.0
+  w_wave: 2.0
+  w_cspec: 1.0
+  w_pitch: 2.0          # pitch / vibrato / harmonicity preservation
+  w_identity: 0.5       # voice identity (spectral envelope) preservation
+  identity_model: cepstral   # or "ecapa" (needs speechbrain; slower, stronger)
+
+degrade:
+  p_eq: 0.9
+  p_lowcut: 0.5
+  p_rolloff: 0.6
+  p_reverb: 0.5
+  p_noise: 0.85
+  snr_db: [-2.0, 30.0]
+  p_agc: 0.2
+  p_bandlimit: 0.3
+  p_clip: 0.3
+  t60: [0.15, 1.2]

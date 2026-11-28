@@ -1,0 +1,9 @@
+# REVOICE Deep Restore engine - all components run locally, no paid APIs.
+# PyTorch is installed separately by install_engine.ps1 (CUDA 12.4 wheels, CPU fallback).
+numpy>=1.24
+scipy>=1.10
+soundfile>=0.12
+clearvoice>=0.1.0          # ClearerVoice-Studio (Apache-2.0): MossFormer2_SE_48K, MossFormer2_SR_48K
+# optional:
+# speechbrain>=1.0         # ECAPA speaker similarity for identity checks (Apache-2.0)
+# resemble-enhance          # generative stage (MIT); heavy dependencies, see docs/GENERATIVE_EVAL.md

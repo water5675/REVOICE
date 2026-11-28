@@ -1,0 +1,9 @@
+torch>=2.2
+torchaudio>=2.2
+numpy>=1.24
+scipy>=1.10
+soundfile>=0.12
+pyyaml>=6
+onnx>=1.15
+onnxruntime>=1.17
+# optional: speechbrain>=1.0  (identity_model: ecapa)
