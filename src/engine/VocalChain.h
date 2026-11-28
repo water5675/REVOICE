@@ -14,6 +14,7 @@ struct ChainParams
 {
     float aiRecon = 0.7f, noiseRemoval = 0.6f, deReverb = 0.0f, deClip = 0.0f, deHarsh = 0.0f,
           detail = 0.0f, harmonic = 0.0f, identity = 0.7f, breath = 0.6f, leveler = 0.0f;
+    int strength = 0;   // Reconstruction Strength: 0 normal, 1 strong, 2 maximum
     int micProfile = 0;
 };
 

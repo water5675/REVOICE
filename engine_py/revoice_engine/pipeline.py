@@ -167,7 +167,7 @@ def _lowpass(x, sr, hz):
     return signal.sosfiltfilt(signal.butter(6, hz, fs=sr, output="sos"), x)
 
 
-def _accept(stage_in, stage_out, sr, label, report, check_timbre=True, timbre_below_hz=None):
+def _accept(stage_in, stage_out, sr, label, report, check_timbre=True, timbre_below_hz=None, max_cepstral_db=MAX_CEPSTRAL_CHANGE_DB):
     n = len(stage_in)
     lag = quality.lag_samples(stage_in, stage_out)
     if abs(lag) > 0:
@@ -182,7 +182,7 @@ def _accept(stage_in, stage_out, sr, label, report, check_timbre=True, timbre_be
     rms_in = np.sqrt(np.mean(stage_in ** 2) + 1e-12); rms_out = np.sqrt(np.mean(stage_out ** 2) + 1e-12)
     added = 20 * np.log10(rms_out / rms_in)
     ok = (np.all(np.isfinite(stage_out)) and drift <= MAX_PITCH_DRIFT_CENTS and added <= MAX_ADDED_ENERGY_DB
-          and (not check_timbre or ce <= MAX_CEPSTRAL_CHANGE_DB))
+          and (not check_timbre or ce <= max_cepstral_db))
     report.setdefault("stages", []).append({"stage": label, "accepted": bool(ok), "pitch_drift_cents": round(drift, 2),
                                             "voiced_fraction": round(voiced, 3), "cepstral_change_db": round(ce, 2),
                                             "level_change_db": round(float(added), 2), "lag_corrected": lag})
@@ -217,9 +217,13 @@ def restore(x, sr, opts, progress, cache_dir):
     os.makedirs(cache_dir, exist_ok=True)
     os.chdir(cache_dir)   # ClearerVoice downloads/caches checkpoints relative to the CWD
     device = pick_device(opts.get("device", "auto"))
+    strength = int(opts.get("strength", 0))                 # 0 normal, 1 strong, 2 maximum
+    passes = 2 if strength >= 1 else 1
+    if strength >= 2:
+        opts = {**opts, "generative": True}
     if device == "cpu":
         os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
-    report = {"device": device, "models": []}
+    report = {"device": device, "models": [], "strength": ["normal", "strong", "maximum"][min(strength, 2)], "enhancement_passes": passes}
 
     progress(0.02, "Loading MossFormer2_SE_48K")
     se = ClearerVoiceStage("speech_enhancement", "MossFormer2_SE_48K"); report["models"].append("MossFormer2_SE_48K (Apache-2.0)")
@@ -243,6 +247,11 @@ def restore(x, sr, opts, progress, cache_dir):
         ch_rep = {}
         progress(base_p, f"Ch {c + 1}: speech enhancement")
         y_se = quality.fit_length(se(x[c]), x.shape[1])
+        for p in range(1, passes):
+            # Strong / Maximum: another enhancement pass removes the residual noise and room sound the first
+            # pass left; it is kept only if pitch is preserved (drift gate, timbre change allowed: it is cleaning)
+            progress(base_p + span * 0.2, f"Ch {c + 1}: enhancement pass {p + 1}")
+            y_se, _ = _accept(y_se, se(y_se), sr, f"enhancement_pass_{p + 1}", ch_rep, check_timbre=False)
         if se.on_cpu:
             report["enhancement_device"] = "cpu (GPU run failed)"
         lag = quality.lag_samples(x[c], y_se)
@@ -252,7 +261,8 @@ def restore(x, sr, opts, progress, cache_dir):
         if sr_stage is not None:
             progress(base_p + span * 0.4, f"Ch {c + 1}: super-resolution")
             try:
-                cur, _ = _accept(cur, sr_stage(cur), sr, "super_resolution", ch_rep, timbre_below_hz=6000)
+                cur, _ = _accept(cur, sr_stage(cur), sr, "super_resolution", ch_rep, timbre_below_hz=6000,
+                                 max_cepstral_db=MAX_CEPSTRAL_CHANGE_DB + (2.0 if strength >= 1 else 0.0))
             except Exception as e:   # keep the enhancement result rather than failing the whole job
                 msg = str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__
                 log.error("super-resolution failed, skipped: %s", msg)

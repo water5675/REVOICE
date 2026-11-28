@@ -50,7 +50,8 @@ ALL = {"noise": 70, "declip": 60, "dereverb": 50, "deharsh": 30, "detail": 40, "
 
 def settings_for(cfg, kind):
     s = dict(BASE)
-    s.update({"nr": {"noise": 70}, "targeted": TARGETED.get(kind, {}), "all": ALL}[cfg])
+    s.update({"nr": {"noise": 70}, "targeted": TARGETED.get(kind, {}), "all": ALL,
+              "strong": {**TARGETED.get(kind, {}), "strength": 1}}[cfg])
     return s
 
 
@@ -139,7 +140,7 @@ def main():
         stem = inp.stem
         outputs = {"input": deg}
         logs = {}
-        for cfg in ("nr", "targeted", "all"):
+        for cfg in ("nr", "targeted", "strong", "all"):
             f = args.out / f"{stem}__revoice_studio_{cfg}.wav"
             logs[f"studio_{cfg}"] = run_cli(args.cli, inp, f, "studio", settings_for(cfg, entry["kind"]))
             outputs[f"revoice_studio_{cfg}"] = load(f)[0]
@@ -184,7 +185,7 @@ def main():
     (args.out / "metrics.json").write_text(json.dumps(rows, indent=2))
 
     # ---- summary table: mean per degradation kind and condition
-    kinds = sorted({r["kind"] for r in rows}); conds = ["input", "dsp_baseline", "dfn_model_only", "revoice_studio_nr", "revoice_studio_targeted", "revoice_live_targeted", "revoice_studio_all"]
+    kinds = sorted({r["kind"] for r in rows}); conds = ["input", "dsp_baseline", "dfn_model_only", "revoice_studio_nr", "revoice_studio_targeted", "revoice_studio_strong", "revoice_live_targeted", "revoice_studio_all"]
     lines = ["# REVOICE evaluation report", "",
              "Conditions: `nr` = DeepFilterNet3 noise removal only (70 %); `targeted` = the stages for that problem",
              "(same rule for every file of a type): " + "; ".join(f"{k}: {v}" for k, v in TARGETED.items()) + "; `all` = every stage on.",

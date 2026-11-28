@@ -18,6 +18,7 @@ public:
         bool superResolution = true;      // MossFormer2_SR_48K after enhancement
         bool generative = false;          // opt-in generative stage (see docs/GENERATIVE_EVAL.md)
         juce::String device = "auto";     // auto | cuda | cpu
+        int strength = 0;                 // 0 normal, 1 strong (2 enhancement passes), 2 maximum (+ generative)
     };
 
     /** Python interpreter that has the engine requirements installed (or empty). */

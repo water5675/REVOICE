@@ -183,7 +183,8 @@ void VocalChain::process (const float* in, float* out, int n, const float* exter
     // ---- 6. spectral DSP stage (guarded against the aligned reference)
     SpectralVocalProcessor::Params sp;
     sp.deReverb = p.deReverb; sp.deHarsh = p.deHarsh; sp.detail = p.detail; sp.harmonic = p.harmonic;
-    sp.identity = p.identity;
+    // stronger reconstruction lets the neural stages move further from the noisy input (pitch/artifact checks stay on)
+    sp.identity = p.identity * (p.strength >= 2 ? 0.35f : p.strength == 1 ? 0.6f : 1.0f);
     sp.identityGuard = dfnOk || rsrc != nullptr;
     spectral.setParams (sp);
     spectral.process (y.data(), ref.data(), ys.data(), n, pr);

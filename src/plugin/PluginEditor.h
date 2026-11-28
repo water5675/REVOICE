@@ -67,7 +67,9 @@ private:
                        syncTransport { "Sync to transport" }, alsoOriginal { "Also export original" },
                        superRes { "Super-resolution" }, generative { "Generative stage (experimental)" };
     std::unique_ptr<BA> lmAtt, gpuAtt, monAtt, srAtt, genAtt, abAtt;
-    std::unique_ptr<CA> micAtt;
+    std::unique_ptr<CA> micAtt, strengthAtt;
+    juce::ComboBox strengthBox;
+    juce::Label strengthLabel;
     juce::ToggleButton abHidden;
     void loadFile (const juce::File& f);
     bool dropHover = false;

@@ -360,7 +360,7 @@ int main (int argc, char** argv)
         auto pct = [&] (const char* n, float def) { return opt (n, juce::String (def * 100.0f)).getFloatValue() / 100.0f; };
         p.noiseRemoval = pct ("noise", 0.6f); p.aiRecon = pct ("recon", 0.7f); p.deReverb = pct ("dereverb", 0); p.deClip = pct ("declip", 0);
         p.deHarsh = pct ("deharsh", 0); p.detail = pct ("detail", 0); p.harmonic = pct ("harmonic", 0); p.identity = pct ("identity", 0.7f);
-        p.breath = pct ("breath", 0.6f); p.leveler = pct ("leveler", 0.0f); p.micProfile = opt ("mic", "0").getIntValue();
+        p.breath = pct ("breath", 0.6f); p.leveler = pct ("leveler", 0.0f); p.strength = opt ("strength", "0").getIntValue(); p.micProfile = opt ("mic", "0").getIntValue();
         const auto mode = opt ("mode", "studio");
         juce::AudioBuffer<float> out; juce::String report;
         ModelManager::get().rescan();

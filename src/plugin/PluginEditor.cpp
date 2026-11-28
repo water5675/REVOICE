@@ -203,6 +203,14 @@ RevoiceEditor::RevoiceEditor (RevoiceProcessor& p) : juce::AudioProcessorEditor 
     micAtt = std::make_unique<CA> (s, pid::mic, micBox);
     micBox.setTooltip ("Character approximations of microphone classes (target response curves), not emulations of specific models. Load a measured response CSV for an exact curve.");
     addAndMakeVisible (micBox);
+    strengthBox.addItemList ({ "Normal", "Strong", "Maximum" }, 1);
+    strengthAtt = std::make_unique<CA> (s, pid::strength, strengthBox);
+    strengthBox.setTooltip ("How hard the AI reconstructs.\nStrong: relaxes the Voice Identity guard, adds a second enhancement pass (Deep Restore) "
+                            "and an extra DeepFilterNet3 pass on the result (Studio/Deep).\nMaximum: identity guard relaxed further and the "
+                            "generative stage switched on (if installed). Pitch and artifact checks always stay on.");
+    strengthLabel.setText ("Strength", juce::dontSendNotification);
+    strengthLabel.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+    addAndMakeVisible (strengthBox); addAndMakeVisible (strengthLabel);
     loadCsv.onClick = [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Measured response (frequency Hz, dB)", juce::File(), "*.csv;*.txt");
@@ -350,17 +358,20 @@ void RevoiceEditor::resized()
         for (int i = 0; i < count; ++i) knobs[(size_t) (r * 5 + i)]->setBounds (row.removeFromLeft (w).reduced (4));
     }
     auto sa = sideArea.reduced (10);
-    auto gains = sa.removeFromTop (118);
+    auto gains = sa.removeFromTop (108);
     const int gw = gains.getWidth() / 3;
     for (int i = 10; i < 13; ++i) knobs[(size_t) i]->setBounds (gains.removeFromLeft (gw).reduced (2));
     sa.removeFromTop (6);
     micBox.setBounds (sa.removeFromTop (26)); sa.removeFromTop (4);
-    loadCsv.setBounds (sa.removeFromTop (24)); sa.removeFromTop (10);
+    loadCsv.setBounds (sa.removeFromTop (24)); sa.removeFromTop (6);
     auto ab = sa.removeFromTop (30);
     aBtn.setBounds (ab.removeFromLeft (ab.getWidth() / 2).reduced (2)); bBtn.setBounds (ab.reduced (2));
     levelMatch.setBounds (sa.removeFromTop (24));
     matchLabel.setBounds (sa.removeFromTop (18));
     gpu.setBounds (sa.removeFromTop (24));
+    auto st = sa.removeFromTop (26);
+    strengthLabel.setBounds (st.removeFromLeft (70));
+    strengthBox.setBounds (st);
 
     auto wa = workflowArea.reduced (10);
     auto btns = wa.removeFromTop (30);

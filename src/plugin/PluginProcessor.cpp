@@ -74,6 +74,7 @@ ChainParams RevoiceProcessor::currentChainParams() const noexcept
     p.identity = param (pid::identity) * 0.01f;
     p.breath = param (pid::breath) * 0.01f;
     p.leveler = param (pid::leveler) * 0.01f;
+    p.strength = (int) param (pid::strength);
     p.micProfile = (int) param (pid::mic);
     return p;
 }
@@ -339,6 +340,7 @@ bool RevoiceProcessor::reconstruct (juce::String& why)
     job.deep.superResolution = param (pid::superRes) > 0.5f;
     job.deep.generative = param (pid::generative) > 0.5f;
     job.deep.device = job.preferGpu ? "cuda" : "auto";
+    job.deep.strength = job.params.strength;
     if (job.mode == OfflineMode::DeepRestore && ! DeepRestoreClient::isAvailable (why)) return false;
 
     previewing = false;

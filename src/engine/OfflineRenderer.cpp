@@ -70,6 +70,21 @@ int OfflineRenderer::estimateLag (const float* a, const float* b, int n, int max
     return best;
 }
 
+/** Whole-buffer DeepFilterNet3 pass (latency compensated, 48 kHz). Returns false if the model is unavailable. */
+static bool dfnPassOffline (std::vector<float>& x, bool gpu)
+{
+    DeepFilterStream d; juce::String st;
+    if (! d.init (gpu, st)) return false;
+    const int hop = d.getHop(), lat = d.getLatency(), n = (int) x.size();
+    const int total = ((n + lat + hop - 1) / hop + 1) * hop;
+    std::vector<float> in ((size_t) total, 0.0f), out ((size_t) total, 0.0f);
+    std::copy (x.begin(), x.end(), in.begin());
+    for (int pos = 0; pos + hop <= total; pos += hop)
+        if (! d.processHop (in.data() + pos, out.data() + pos)) return false;
+    for (int i = 0; i < n; ++i) x[(size_t) i] = out[(size_t) (i + lat)];
+    return true;
+}
+
 bool OfflineRenderer::render (const OfflineJob& job, juce::AudioBuffer<float>& out, juce::String& report,
                               std::function<bool (float, const juce::String&)> progressFn)
 {
@@ -154,7 +169,28 @@ bool OfflineRenderer::render (const OfflineJob& job, juce::AudioBuffer<float>& o
                 for (int i = 0; i < len48; ++i) { const int s = i + lag; p[i] = (s >= 0 && s < len48) ? tmp[(size_t) s] : 0.0f; }
             }
         if (engineReport.isNotEmpty()) rep.add ("Engine report: " + engineReport.trim());
+        if (job.params.strength >= 1)
+        {
+            prog (0.6f, "Extra noise-removal pass on the reconstruction");
+            bool ok = true;
+            for (int c = 0; c < C; ++c)
+            {
+                std::vector<float> v (rec48.getReadPointer (c), rec48.getReadPointer (c) + len48);
+                ok = dfnPassOffline (v, job.preferGpu) && ok;
+                std::copy (v.begin(), v.end(), rec48.getWritePointer (c));
+            }
+            rep.add (ok ? "Strength: DeepFilterNet3 applied to the reconstruction" : "Strength: DeepFilterNet3 unavailable for the extra pass");
+        }
     }
+    else if (job.params.strength >= 1)
+    {
+        // Studio: pre-clean with DeepFilterNet3 so the chain's own pass works on an already-denoised signal
+        prog (0.04f, "Extra noise-removal pass");
+        bool ok = true;
+        for (int c = 0; c < C; ++c) ok = dfnPassOffline (x48[(size_t) c], job.preferGpu) && ok;
+        rep.add (ok ? "Strength: extra DeepFilterNet3 pass" : "Strength: DeepFilterNet3 unavailable for the extra pass");
+    }
+    rep.add ("Reconstruction strength: " + juce::String (job.params.strength >= 2 ? "Maximum" : job.params.strength == 1 ? "Strong" : "Normal"));
 
     // ---------------- pass 2: chain at 48 kHz, then back to host rate
     out.setSize (C, n);

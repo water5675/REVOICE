@@ -19,7 +19,9 @@ const std::vector<FactoryPreset>& factoryPresets()
         // Derived from the clover_2026-11-27 Deep Restore take: that output measured very dark (2-4 kHz at -18 dB,
         // 4-8 kHz at -28 dB vs. the mids), boomy (+8.6 dB at 80-250 Hz) and uneven (4.9 dB phrase-to-phrase).
         { "Crisp & Leveled", { { aiRecon, 80 }, { noise, 80 }, { deClip, 50 }, { deHarsh, 35 }, { detail, 100 }, { harmonic, 50 },
-                               { identity, 70 }, { breath, 40 }, { leveler, 100 }, { mic, 0 } } },
+                               { identity, 70 }, { breath, 40 }, { leveler, 100 }, { mic, 0 }, { strength, 1 } } },
+        { "Max Clean (hard reconstruction)", { { aiRecon, 100 }, { noise, 100 }, { deReverb, 50 }, { deClip, 60 }, { deHarsh, 35 }, { detail, 80 },
+                                               { harmonic, 60 }, { identity, 50 }, { breath, 30 }, { leveler, 100 }, { mic, 0 }, { strength, 2 } } },
         { "Untreated Room", { { noise, 60 }, { aiRecon, 60 }, { deReverb, 65 }, { detail, 25 }, { identity, 75 }, { breath, 60 } } },
     };
     return p;

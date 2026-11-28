@@ -84,6 +84,7 @@ bool DeepRestoreClient::run (const juce::AudioBuffer<float>& in48, juce::AudioBu
     job->setProperty ("super_resolution", opts.superResolution);
     job->setProperty ("generative", opts.generative);
     job->setProperty ("device", opts.device);
+    job->setProperty ("strength", opts.strength);
     const auto jobFile = jobDir.getChildFile ("job.json");
     jobFile.replaceWithText (juce::JSON::toString (juce::var (job)));
 
