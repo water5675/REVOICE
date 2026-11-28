@@ -56,8 +56,11 @@ jobs:
         with: { name: dfn-assets, path: dfn/assets }
       - name: ONNX Runtime (Linux, CPU)
         run: |
-          curl -sSL -o ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz
-          tar xzf ort.tgz && mv onnxruntime-linux-x64-${ORT_VERSION} ort
+          URL=$(curl -sSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/microsoft/onnxruntime/releases/tags/v${ORT_VERSION} \
+                | python3 -c "import json,sys,re; a=json.load(sys.stdin)['assets']; print([x['browser_download_url'] for x in a if re.match(r'onnxruntime-linux-x64-[0-9.]+\.tgz$', x['name'])][0])")
+          echo "ORT: $URL"
+          curl -sSfL -o ort.tgz "$URL"
+          mkdir ort-x && tar xzf ort.tgz -C ort-x && mv ort-x/* ort && ls ort/lib
       - name: Build revoice_cli
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DREVOICE_BUILD_PLUGIN=OFF -DREVOICE_ORT_INCLUDE_DIR=$PWD/ort/include
