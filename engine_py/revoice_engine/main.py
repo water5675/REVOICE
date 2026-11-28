@@ -1,7 +1,10 @@
+import os
+# ClearerVoice's super-resolution model uses @torch.jit.script; on Windows/CUDA the TorchScript
+# fuser compiles kernels at run time (NVRTC), which fails on many setups. Run it as plain PyTorch.
+os.environ.setdefault("PYTORCH_JIT", "0")
 import argparse
 import json
 import logging
-import os
 import sys
 import time
 import traceback
@@ -55,7 +58,7 @@ def main(argv=None):
     except Exception as e:
         log.error("engine failed: %s\n%s", e, traceback.format_exc())
         if job.get("report"):
-            Path(job["report"]).write_text(json.dumps({"error": str(e)}))
+            Path(job["report"]).write_text(json.dumps({"error": f"{type(e).__name__}: {str(e).strip().splitlines()[-1] if str(e).strip() else ''}"}))
         return 1
 
 

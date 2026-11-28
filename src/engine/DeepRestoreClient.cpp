@@ -111,8 +111,11 @@ bool DeepRestoreClient::run (const juce::AudioBuffer<float>& in48, juce::AudioBu
     if (repFile.existsAsFile()) report = repFile.loadFileAsString();
     if (code != 0 || ! outFile.existsAsFile())
     {
-        error = "Deep Restore engine failed (exit " + juce::String ((int) code) + "). See " + logFile.getFullPathName();
-        if (logFile.existsAsFile()) error << "\n" << logFile.loadFileAsString().getLastCharacters (600);
+        error = "Deep Restore engine failed (exit " + juce::String ((int) code) + ")";
+        const auto why = repFile.existsAsFile() ? juce::JSON::parse (repFile).getProperty ("error", "").toString() : juce::String();
+        if (why.isNotEmpty()) error << ": " << why;
+        error << "\nFull log: " << logFile.getFullPathName();
+        jobDir.getChildFile ("keep").create();   // keep the job folder for diagnosis
         return false;
     }
     juce::AudioFormatManager fm; fm.registerBasicFormats();

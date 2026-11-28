@@ -15,8 +15,9 @@ $pip = Join-Path $venv "Scripts\python.exe"
 if ($Cpu) {
     & $pip -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 } else {
-    # CUDA 12.4 build (NVIDIA driver >= 551). Also provides cuDNN 9 DLLs that the plugin's ONNX Runtime CUDA provider can reuse.
-    & $pip -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
+    # CUDA 12.8 build: supports RTX 50-series (Blackwell) as well as older GPUs (driver >= 570).
+    # Also provides cuDNN 9 DLLs that the plugin's ONNX Runtime CUDA provider can reuse.
+    & $pip -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
 }
 & $pip -m pip install -r (Join-Path $PSScriptRoot "requirements.txt")
 if ($Generative) { & $pip -m pip install resemble-enhance speechbrain }

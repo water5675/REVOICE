@@ -30,16 +30,43 @@ def pick_device(pref):
     return "cpu"
 
 
+def _force_cpu(cv):
+    """Move a loaded ClearVoice model to the CPU (used when its CUDA run fails)."""
+    import torch
+    for m in getattr(cv, "models", []):
+        if hasattr(m, "args"):
+            m.args.use_cuda = 0
+        if hasattr(m, "device"):
+            m.device = torch.device("cpu")
+        for attr in ("model", "net"):
+            net = getattr(m, attr, None)
+            if isinstance(net, torch.nn.Module):
+                net.to("cpu")
+
+
 class ClearerVoiceStage:
     def __init__(self, task, model_name):
         from clearvoice import ClearVoice  # ClearerVoice-Studio (Apache-2.0)
-        self.name = model_name
+        self.name, self.task = model_name, task
         self.cv = ClearVoice(task=task, model_names=[model_name])
+        self.on_cpu = False
 
     def __call__(self, x):
-        y = self.cv(x[None, :].astype(np.float32), False)
-        y = np.asarray(y, dtype=np.float32).reshape(-1)
-        return y
+        try:
+            y = self.cv(x[None, :].astype(np.float32), False)
+        except Exception as e:
+            if self.on_cpu:
+                raise
+            # CUDA failure (unsupported GPU architecture, missing NVRTC/cuDNN DLLs, out of memory...):
+            # retry the same model on the CPU instead of failing the job
+            log.warning("%s failed on GPU (%s) - retrying on CPU", self.name, str(e).strip().splitlines()[-1] if str(e).strip() else e)
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            _force_cpu(self.cv)
+            self.on_cpu = True
+            y = self.cv(x[None, :].astype(np.float32), False)
+        return np.asarray(y, dtype=np.float32).reshape(-1)
 
 
 class GenerativeStage:
@@ -144,13 +171,22 @@ def restore(x, sr, opts, progress, cache_dir):
         ch_rep = {}
         progress(base_p, f"Ch {c + 1}: speech enhancement")
         y_se = quality.fit_length(se(x[c]), x.shape[1])
+        if se.on_cpu:
+            report["enhancement_device"] = "cpu (GPU run failed)"
         lag = quality.lag_samples(x[c], y_se)
         if lag:
             y_se = quality.shift(y_se, lag); ch_rep["se_lag_corrected"] = lag
         cur = y_se
         if sr_stage is not None:
             progress(base_p + span * 0.4, f"Ch {c + 1}: super-resolution")
-            cur, _ = _accept(cur, sr_stage(cur), sr, "super_resolution", ch_rep, timbre_below_hz=6000)
+            try:
+                cur, _ = _accept(cur, sr_stage(cur), sr, "super_resolution", ch_rep, timbre_below_hz=6000)
+            except Exception as e:   # keep the enhancement result rather than failing the whole job
+                msg = str(e).strip().splitlines()[-1] if str(e).strip() else type(e).__name__
+                log.error("super-resolution failed, skipped: %s", msg)
+                ch_rep["super_resolution_skipped"] = msg
+            if sr_stage.on_cpu:
+                report["super_resolution_device"] = "cpu (GPU run failed)"
         if gen is not None:
             progress(base_p + span * 0.7, f"Ch {c + 1}: generative reconstruction")
             cand = quality.fit_length(gen(cur, sr), len(cur))
