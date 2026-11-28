@@ -35,6 +35,14 @@ public:
     void process (const float* main, const float* ref, float* out, int n, const PitchTracker::Result& refPitch) noexcept;
     int getLatency() const noexcept { return N - R; }
     int getHop() const noexcept { return R; }
+    juce::String debugDetailCurve() const
+    {
+        juce::String s;
+        for (int b = 0; b < nb; ++b)
+            if (bandCenter[(size_t) b] >= 80.0f && bandCenter[(size_t) b] <= 3000.0f)
+                s << (int) bandCenter[(size_t) b] << ":" << juce::String (detailGain[(size_t) b], 1) << "/" << juce::String (ltMain[(size_t) b], 1) << " ";
+        return s;
+    }
 
     float getEstimatedT60() const noexcept { return t60.load(); }
     float getDetectedCutoffHz() const noexcept { return cutoffHz.load(); }

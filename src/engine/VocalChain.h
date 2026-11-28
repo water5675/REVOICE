@@ -65,6 +65,7 @@ public:
     float getT60() const noexcept { return spectral.getEstimatedT60(); }
     float getCutoffHz() const noexcept { return spectral.getDetectedCutoffHz(); }
     int64_t getDeclippedRuns() const noexcept { return declip.getRepairedRuns(); }
+    juce::String debugDetail() const { return spectral.debugDetailCurve(); }
 
     /** Latency the chain *will* have, computed from manifests without loading models. */
     static int predictLatency (bool offline);

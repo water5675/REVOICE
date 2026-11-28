@@ -227,6 +227,7 @@ bool OfflineRenderer::render (const OfflineJob& job, juce::AudioBuffer<float>& o
             const size_t s = (size_t) (i + L);
             o[i] = s < yh.size() ? yh[s] : 0.0f;
         }
+        if (juce::SystemStats::getEnvironmentVariable ("REVOICE_DEBUG", {}) == "1") rep.add ("detail gain/lt: " + chain.debugDetail());
         const auto& ad = chain.getDfnDetector().stats; const auto& ar = chain.getRecDetector().stats;
         rep.add ("Ch" + juce::String (c + 1) + ": declipped runs " + juce::String (chain.getDeclippedRuns())
                  + ", est. T60 " + juce::String (chain.getT60(), 2) + " s"

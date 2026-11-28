@@ -329,6 +329,11 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
         for (int b = 0; b < nb; ++b)
             if (bandCenter[(size_t) b] >= 500.0f && bandCenter[(size_t) b] <= 2000.0f) { norm += ltMain[(size_t) b]; ++cnt; }
         norm = cnt > 0 ? norm / (float) cnt : 0.0f;
+        // mud reference: 0.8-2 kHz only (0.5-0.8 kHz is where boxiness lives; it must not hide in its own reference)
+        float normMud = 0.0f; int cntM = 0;
+        for (int b = 0; b < nb; ++b)
+            if (bandCenter[(size_t) b] >= 800.0f && bandCenter[(size_t) b] <= 2000.0f) { normMud += ltMain[(size_t) b]; ++cntM; }
+        normMud = cntM > 0 ? normMud / (float) cntM : norm;
         const float warm = clampv ((float) activeFrames / (frameRate * 2.0f), 0.0f, 1.0f);
         const float amt = params.detail * warm;
         const float fc = cutoffHz.load (std::memory_order_relaxed);
@@ -339,8 +344,13 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
             float C = 0.0f;
             if (f >= 1200.0f)
                 C = clampv (clearVocalTarget (f) - ltn, -6.0f, 12.0f);
-            else if (f >= 80.0f && f <= 700.0f)
-                C = std::min (0.0f, clampv (clearVocalTarget (f) - ltn, -6.0f, 0.0f));   // trim mud / boxiness only
+            else if (f >= 80.0f && f <= 750.0f)
+            {
+                // mud / boom / boxiness: cut only, up to 12 dB; the voice's fundamental region keeps some weight
+                const float ltnMud = ltMain[(size_t) b] - normMud;
+                const float tgt = f < 150.0f ? std::max (clearVocalTarget (f), 2.0f) : clearVocalTarget (f) - 1.5f;
+                C = std::min (0.0f, clampv (tgt - ltnMud, -12.0f, 0.0f));
+            }
             if (C > 0.0f && bandMain[(size_t) b] - refFloor[(size_t) b] < 8.0f) C = 0.0f;   // never lift noise
             if (bweActive && f > fc) C = std::min (C, 0.0f);
             detailGain[(size_t) b] = aDetail * detailGain[(size_t) b] + (1.0f - aDetail) * C * amt;
