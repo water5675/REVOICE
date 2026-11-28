@@ -140,7 +140,8 @@ def main():
     y = st.run(np.concatenate([noisy, np.zeros(lat + st.hop, np.float32)]))[lat: lat + len(clean)]
     m = min(len(y), len(clean))
     sdr_in, sdr_out = si_sdr(clean[:m], noisy[:m]), si_sdr(clean[:m], y[:m])
-    transp = si_sdr(clean[: len(y_clean) - lat], y_clean[lat:])
+    mt = min(len(clean), len(y_clean) - lat)
+    transp = si_sdr(clean[:mt], y_clean[lat:lat + mt])
     finite = bool(np.all(np.isfinite(y)))
     print(f"[dfn] SI-SDR noisy {sdr_in:.2f} dB -> enhanced {sdr_out:.2f} dB (+{sdr_out - sdr_in:.2f}); clean-speech transparency {transp:.2f} dB")
 
