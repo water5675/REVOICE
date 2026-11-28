@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Presets.h"
+#include "../dsp/Resampler.h"
 
 namespace revoice
 {
@@ -227,6 +228,7 @@ void RevoiceProcessor::captureToggle (bool sync)
     previewing = false;
     processedReady = false;
     captureState = CaptureState::Idle;
+    sourceName.clear();
     {
         const juce::SpinLock::ScopedLockType l (resultLock);
         captureRate = currentRate;
@@ -248,6 +250,70 @@ void RevoiceProcessor::clearCapture()
     const juce::SpinLock::ScopedLockType l (resultLock);
     capture.setSize (0, 0); processed.setSize (0, 0);
     captureWritten = 0;
+}
+
+bool RevoiceProcessor::loadAudioFile (const juce::File& f, juce::String& err)
+{
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+    if (r == nullptr) { err = "Can't read " + f.getFileName() + " (supported: WAV, AIFF, FLAC, OGG, MP3)."; return false; }
+    const double srcRate = r->sampleRate;
+    const double maxSeconds = 20.0 * 60.0;
+    if ((double) r->lengthInSamples / srcRate > maxSeconds) { err = "File is longer than 20 minutes."; return false; }
+    if (renderer.getState() == OfflineRenderer::State::Running) { err = "Wait for the current reconstruction to finish."; return false; }
+
+    juce::AudioBuffer<float> src ((int) r->numChannels, (int) r->lengthInSamples);
+    r->read (&src, 0, (int) r->lengthInSamples, 0, true, true);
+
+    const int rate = (int) std::lround (currentRate);
+    const int C = numChannels;
+    // channel mapping: mono file -> both channels, stereo file into a mono insert -> mix down
+    std::vector<std::vector<float>> chans ((size_t) C);
+    for (int c = 0; c < C; ++c)
+    {
+        auto& v = chans[(size_t) c];
+        v.assign ((size_t) src.getNumSamples(), 0.0f);
+        if (C == 1 && src.getNumChannels() > 1)
+            for (int k = 0; k < src.getNumChannels(); ++k)
+                juce::FloatVectorOperations::addWithMultiply (v.data(), src.getReadPointer (k), 1.0f / (float) src.getNumChannels(), src.getNumSamples());
+        else
+            std::copy (src.getReadPointer (std::min (c, src.getNumChannels() - 1)), src.getReadPointer (std::min (c, src.getNumChannels() - 1)) + src.getNumSamples(), v.begin());
+    }
+    // resample to the session rate (Kaiser-sinc polyphase, delay-compensated)
+    const int srcRateI = (int) std::lround (srcRate);
+    if (srcRateI != rate)
+        for (auto& v : chans) v = resampleOffline (v.data(), (int) v.size(), srcRateI, rate);
+    const int n = (int) chans[0].size();
+    previewing = false;
+    processedReady = false;
+    captureState = CaptureState::Idle;
+    {
+        const juce::SpinLock::ScopedLockType l (resultLock);
+        captureRate = currentRate;
+        capture.setSize (C, n, false, true, false);
+        for (int c = 0; c < C; ++c) capture.copyFrom (c, 0, chans[(size_t) c].data(), n);
+        processed.setSize (0, 0);
+    }
+    captureWritten = n;
+    captureTimelineStart = -1;          // preview plays free-running from the start of the file
+    sourceName = f.getFileNameWithoutExtension();
+    lastReport = "Loaded " + f.getFileName() + " (" + juce::String ((double) n / currentRate, 1) + " s"
+                 + (srcRateI != rate ? ", resampled " + juce::String (srcRateI) + " -> " + juce::String (rate) + " Hz" : juce::String())
+                 + "). Press Reconstruct.";
+    captureState = CaptureState::Captured;
+    // dropping a file only makes sense in an offline mode
+    if ((ProcessingMode) (int) param (pid::mode) == ProcessingMode::Live)
+        if (auto* pm = apvts.getParameter (pid::mode)) pm->setValueNotifyingHost (pm->convertTo0to1 ((float) ProcessingMode::Studio));
+    return true;
+}
+
+juce::File RevoiceProcessor::exportForDrag (juce::String& err)
+{
+    auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("REVOICE");
+    dir.createDirectory();
+    auto f = dir.getChildFile ((sourceName.isNotEmpty() ? sourceName : juce::String ("vocal")) + "_REVOICE.wav");
+    return exportWav (f, false, err) ? f : juce::File();
 }
 
 double RevoiceProcessor::getCapturedSeconds() const noexcept { return captureWritten.load() / std::max (1.0, captureRate); }

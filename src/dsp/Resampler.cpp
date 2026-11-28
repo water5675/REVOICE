@@ -120,4 +120,29 @@ int PolyphaseResampler::process (const float* in, int nIn, float* out, int maxOu
     }
     return written;
 }
+std::vector<float> resampleOffline (const float* in, int n, int fsIn, int fsOut)
+{
+    if (fsIn == fsOut) return std::vector<float> (in, in + n);
+    constexpr int blk = 4096;
+    PolyphaseResampler rs;
+    rs.prepare (fsIn, fsOut, 64, 0.92f, 0, blk);
+    // pad the high-rate delay to a multiple of M so the output delay is an exact integer
+    const int64_t M = rs.getM();
+    const int extra = (int) ((M - rs.getDelayHigh() % M) % M);
+    if (extra) rs.prepare (fsIn, fsOut, 64, 0.92f, extra, blk);
+    const int skip = (int) (rs.getDelayHigh() / M);
+    const int nOut = (int) std::llround ((double) n * fsOut / fsIn);
+    std::vector<float> out; out.reserve ((size_t) (nOut + skip + 2 * blk));
+    std::vector<float> chunk ((size_t) blk), tmp ((size_t) rs.maxOutputFor (blk) + 8);
+    const int total = n + 2 * blk;
+    for (int pos = 0; pos < total; pos += blk)
+    {
+        for (int i = 0; i < blk; ++i) chunk[(size_t) i] = pos + i < n ? in[pos + i] : 0.0f;
+        const int m = rs.process (chunk.data(), blk, tmp.data(), (int) tmp.size());
+        out.insert (out.end(), tmp.begin(), tmp.begin() + m);
+    }
+    std::vector<float> res ((size_t) nOut, 0.0f);
+    for (int i = 0; i < nOut; ++i) if ((size_t) (i + skip) < out.size()) res[(size_t) i] = out[(size_t) (i + skip)];
+    return res;
+}
 } // namespace revoice

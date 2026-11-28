@@ -41,6 +41,11 @@ public:
     enum class CaptureState { Idle, Armed, Recording, Captured };
     void captureToggle (bool syncToTransport);   // Capture / Stop
     void clearCapture();
+    /** Use an existing recording instead of capturing: WAV/AIFF/FLAC/OGG/MP3, any rate (resampled). Message thread. */
+    bool loadAudioFile (const juce::File& f, juce::String& err);
+    juce::String getSourceName() const { return sourceName; }
+    /** Writes the current reconstruction to a temp WAV for drag-and-drop into the DAW. */
+    juce::File exportForDrag (juce::String& err);
     bool reconstruct (juce::String& why);        // starts the background render
     void cancelReconstruct() { renderer.cancel(); }
     void previewToggle();
@@ -97,6 +102,7 @@ private:
     float previewMatchDb = 0.0f;
     juce::String lastReport;
     juce::String customCurveName;
+    juce::String sourceName;
     juce::String customCurveCsv;
     bool wasRendering = false;
     bool lastGpu = false;

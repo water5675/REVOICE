@@ -72,6 +72,72 @@ void Knob::setAvailable (bool ok, const juce::String& why)
     label.setColour (juce::Label::textColourId, ok ? juce::Colour (0xffe6e9ef) : juce::Colour (0xff7d8596));
 }
 
+// ---------------------------------------------------------------- drag out
+void DragOutHandle::paint (juce::Graphics& g)
+{
+    const bool ok = proc.hasProcessedResult();
+    auto r = getLocalBounds().toFloat().reduced (2.0f);
+    g.setColour (ok ? juce::Colour (0xff4fd1c5).withAlpha (0.18f) : juce::Colour (0xff2a3140));
+    g.fillRoundedRectangle (r, 6.0f);
+    g.setColour (ok ? juce::Colour (0xff4fd1c5) : juce::Colour (0xff7d8596));
+    g.drawRoundedRectangle (r, 6.0f, 1.2f);
+    g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+    g.drawText (ok ? juce::String (juce::CharPointer_UTF8 ("\xe2\x87\xb1  Drag result into FL")) : juce::String ("Drag out (reconstruct first)"),
+                getLocalBounds(), juce::Justification::centred);
+}
+
+void DragOutHandle::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragging || ! proc.hasProcessedResult() || e.getDistanceFromDragStart() < 6) return;
+    dragging = true;
+    juce::String err;
+    auto f = proc.exportForDrag (err);
+    if (f == juce::File()) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "REVOICE", err); return; }
+    juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this, [this] { dragging = false; });
+}
+
+// ---------------------------------------------------------------- file drop
+static bool isAudioFile (const juce::String& path)
+{
+    const auto ext = juce::File (path).getFileExtension().toLowerCase();
+    return ext == ".wav" || ext == ".aif" || ext == ".aiff" || ext == ".flac" || ext == ".ogg" || ext == ".mp3";
+}
+
+bool RevoiceEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files) if (isAudioFile (f)) return true;
+    return false;
+}
+
+void RevoiceEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    dropHover = false;
+    repaint();
+    for (auto& f : files) if (isAudioFile (f)) { loadFile (juce::File (f)); break; }
+}
+
+void RevoiceEditor::loadFile (const juce::File& f)
+{
+    juce::String err;
+    if (! proc.loadAudioFile (f, err))
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "REVOICE", err);
+}
+
+void RevoiceEditor::paintOverChildren (juce::Graphics& g)
+{
+    if (! dropHover) return;
+    g.setColour (juce::Colour (0xcc12151c));
+    g.fillAll();
+    auto r = getLocalBounds().toFloat().reduced (24.0f);
+    g.setColour (lnf.accent);
+    const float dash[] = { 10.0f, 6.0f };
+    juce::Path p; p.addRoundedRectangle (r, 14.0f);
+    juce::PathStrokeType (2.5f).createDashedStroke (p, p, dash, 2);
+    g.fillPath (p);
+    g.setFont (juce::FontOptions (26.0f, juce::Font::bold));
+    g.drawText ("Drop vocal to reconstruct", r, juce::Justification::centred);
+}
+
 // ---------------------------------------------------------------- editor
 RevoiceEditor::RevoiceEditor (RevoiceProcessor& p) : juce::AudioProcessorEditor (p), proc (p)
 {
@@ -162,6 +228,15 @@ RevoiceEditor::RevoiceEditor (RevoiceProcessor& p) : juce::AudioProcessorEditor 
     for (auto* b : { &levelMatch, &gpu, &monitor, &syncTransport, &alsoOriginal, &superRes, &generative }) addAndMakeVisible (*b);
     alsoOriginal.setToggleState (true, juce::dontSendNotification);
 
+    loadBtn.setTooltip ("Use an existing vocal recording (WAV, AIFF, FLAC, OGG, MP3) instead of capturing. You can also just drag the file onto the plugin.");
+    loadBtn.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Load a vocal recording", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc) { if (fc.getResult() != juce::File()) loadFile (fc.getResult()); });
+    };
+    addAndMakeVisible (loadBtn);
+    addAndMakeVisible (dragOut);
     captureBtn.onClick = [this] { proc.captureToggle (syncTransport.getToggleState()); };
     clearBtn.onClick = [this] { proc.clearCapture(); };
     reconBtn.onClick = [this]
@@ -173,7 +248,7 @@ RevoiceEditor::RevoiceEditor (RevoiceProcessor& p) : juce::AudioProcessorEditor 
     exportBtn.onClick = [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Export reconstructed vocal",
-            juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("REVOICE.wav"), "*.wav");
+            juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ((proc.getSourceName().isNotEmpty() ? proc.getSourceName() + "_REVOICE" : juce::String ("REVOICE")) + ".wav"), "*.wav");
         chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
         {
             auto f = fc.getResult();
@@ -289,15 +364,16 @@ void RevoiceEditor::resized()
 
     auto wa = workflowArea.reduced (10);
     auto btns = wa.removeFromTop (30);
-    for (auto* bt : { &captureBtn, &reconBtn, &previewBtn, &exportBtn, &clearBtn }) { bt->setBounds (btns.removeFromLeft (110).reduced (2)); }
-    btns.removeFromLeft (8);
-    syncTransport.setBounds (btns.removeFromLeft (150));
-    monitor.setBounds (btns.removeFromLeft (120));
-    alsoOriginal.setBounds (btns.removeFromLeft (170));
+    for (auto* bt : { &loadBtn, &captureBtn, &reconBtn, &previewBtn, &exportBtn, &clearBtn }) { bt->setBounds (btns.removeFromLeft (104).reduced (2)); }
+    btns.removeFromLeft (6);
+    dragOut.setBounds (btns.removeFromLeft (190).reduced (2));
     auto opt = wa.removeFromTop (24);
+    syncTransport.setBounds (opt.removeFromLeft (150));
+    monitor.setBounds (opt.removeFromLeft (110));
+    alsoOriginal.setBounds (opt.removeFromLeft (160));
     superRes.setBounds (opt.removeFromLeft (150));
     generative.setBounds (opt.removeFromLeft (260));
-    workflowLabel.setBounds (opt);
+    workflowLabel.setBounds (wa.removeFromTop (18));
     progress.setBounds (wa.removeFromTop (14).reduced (2, 0)); wa.removeFromTop (4);
     report.setBounds (wa);
 
@@ -336,13 +412,14 @@ void RevoiceEditor::timerCallback()
     captureBtn.setToggleState (cs == RevoiceProcessor::CaptureState::Recording || cs == RevoiceProcessor::CaptureState::Armed, juce::dontSendNotification);
     previewBtn.setButtonText (proc.isPreviewing() ? "Stop Preview" : "Preview");
     previewBtn.setEnabled (offline && proc.hasProcessedResult());
+    dragOut.repaint();
     exportBtn.setEnabled (offline && proc.hasProcessedResult());
 
     const auto& r = proc.getRenderer();
     const bool running = r.getState() == OfflineRenderer::State::Running;
     progressValue = running ? r.getProgress() : (proc.hasProcessedResult() ? 1.0 : 0.0);
     reconBtn.setEnabled (offline && ! running && cs == RevoiceProcessor::CaptureState::Captured);
-    workflowLabel.setText ("Captured " + juce::String (proc.getCapturedSeconds(), 1) + " s / " + juce::String ((int) proc.getCaptureCapacitySeconds()) + " s"
+    workflowLabel.setText ((proc.getSourceName().isNotEmpty() ? proc.getSourceName() + ": " : juce::String ("Captured ")) + juce::String (proc.getCapturedSeconds(), 1) + " s / " + juce::String ((int) proc.getCaptureCapacitySeconds()) + " s"
                            + (running ? "  -  " + r.getMessage() : juce::String()), juce::dontSendNotification);
     const auto rep = proc.getLastReport();
     if (rep != report.getText()) report.setText (rep, false);

@@ -24,9 +24,27 @@ private:
     juce::String baseTip;
 };
 
-class RevoiceEditor : public juce::AudioProcessorEditor, private juce::Timer
+/** Drag the reconstruction out of the plugin onto the FL Studio playlist / browser. */
+class DragOutHandle : public juce::Component
 {
 public:
+    explicit DragOutHandle (RevoiceProcessor& p) : proc (p) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
+    void paint (juce::Graphics& g) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override { dragging = false; }
+private:
+    RevoiceProcessor& proc;
+    bool dragging = false;
+};
+
+class RevoiceEditor : public juce::AudioProcessorEditor, public juce::FileDragAndDropTarget, private juce::Timer
+{
+public:
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int, int) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override { dropHover = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override { dropHover = false; repaint(); }
+    void paintOverChildren (juce::Graphics&) override;
     explicit RevoiceEditor (RevoiceProcessor&);
     ~RevoiceEditor() override;
     void paint (juce::Graphics&) override;
@@ -51,6 +69,10 @@ private:
     std::unique_ptr<BA> lmAtt, gpuAtt, monAtt, srAtt, genAtt, abAtt;
     std::unique_ptr<CA> micAtt;
     juce::ToggleButton abHidden;
+    void loadFile (const juce::File& f);
+    bool dropHover = false;
+    juce::TextButton loadBtn { "Load file..." };
+    DragOutHandle dragOut { proc };
     juce::TextButton captureBtn { "Capture" }, reconBtn { "Reconstruct" }, previewBtn { "Preview" }, exportBtn { "Export WAV" }, clearBtn { "Clear" };
     double progressValue = 0.0;
     juce::ProgressBar progress { progressValue };

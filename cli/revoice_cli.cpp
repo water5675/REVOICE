@@ -134,6 +134,23 @@ static void testStft()
     }
 }
 
+static void testFileResample()
+{
+    for (auto [a, b] : { std::pair<int,int> { 44100, 48000 }, { 48000, 44100 }, { 96000, 48000 }, { 22050, 48000 } })
+    {
+        const int n = a * 2;
+        std::vector<float> x ((size_t) n);
+        auto sig = [] (double t) { return 0.4 * std::sin (2 * 3.14159265358979 * 440.0 * t) + 0.2 * std::sin (2 * 3.14159265358979 * 3001.0 * t + 0.5); };
+        for (int i = 0; i < n; ++i) x[(size_t) i] = (float) sig ((double) i / a);
+        auto y = resampleOffline (x.data(), n, a, b);
+        std::vector<float> ref (y.size());
+        for (size_t i = 0; i < y.size(); ++i) ref[i] = (float) sig ((double) i / b);
+        const float s = snrDb (ref, y, b / 10, (int) y.size() - b / 10);
+        check ((int) y.size() == (int) std::llround ((double) n * b / a) && s > 40.0f,
+               "file import resample " + juce::String (a) + " -> " + juce::String (b) + ": length exact, aligned SNR " + juce::String (s, 1) + " dB");
+    }
+}
+
 static void testDeclipper()
 {
     const int n = 48000;
@@ -284,6 +301,7 @@ static int runSelfTest()
 {
     testStft();
     for (int fs : { 44100, 48000, 96000 }) testRoundTrip (fs);
+    testFileResample();
     testDeclipper();
     testPitch();
     testSpectralTransparency();

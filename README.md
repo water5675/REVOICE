@@ -33,6 +33,11 @@ Everything runs locally. No paid APIs.
 3. **Deep Restore** — same workflow, reconstruction by the local Python engine (ClearerVoice-Studio
    on CUDA with CPU fallback, optional gated generative stage), then REVOICE's own checks and DSP.
 
+**Already have the vocal recorded?** Drag the file (WAV, AIFF, FLAC, OGG, MP3 — from Explorer or
+FL Studio's browser) onto the plugin window, or use *Load file…*. It becomes the take (resampled to
+the session rate if needed), the plugin switches to Studio, and you press *Reconstruct*. When it's
+done, drag the **"Drag result into FL"** handle onto the playlist, or use *Export WAV*.
+
 The original capture is never modified; Export can write it next to the processed file.
 Exports have exactly the captured length and sample alignment (32-bit float WAV, BWF time reference).
 

@@ -41,4 +41,6 @@ private:
     int64_t inCount = 0;             // number of inputs received (relative, rebased)
     int64_t outPhaseNum = 0;         // m*M accumulator (relative, rebased)
 };
+/** Whole-buffer, delay-compensated conversion (used when importing audio files). */
+std::vector<float> resampleOffline (const float* in, int n, int fsIn, int fsOut);
 } // namespace revoice

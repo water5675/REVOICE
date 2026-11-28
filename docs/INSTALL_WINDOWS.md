@@ -11,6 +11,12 @@ Manual alternative:
 3. FL Studio: *Options > Manage plugins > Find installed plugins*, then load REVOICE on the mixer
    insert that receives your vocal. FL Studio compensates the reported latency automatically.
 
+## Using an existing recording
+Drag the vocal file onto REVOICE (or *Load file...*), set the controls, press **Reconstruct**,
+**Preview** to compare A/B, then drag **"Drag result into FL"** onto the playlist or **Export WAV**.
+No re-recording needed. Mono files are used on both channels; stereo files are mixed to mono on a
+mono insert.
+
 ## GPU (optional)
 * Use the CUDA package and an NVIDIA GPU with a current driver.
 * ONNX Runtime's CUDA provider needs the CUDA 12 runtime and cuDNN 9 DLLs. Either install them

@@ -59,6 +59,9 @@ function(revoice_configure_target tgt)
         REVOICE_VERSION_STRING="${PROJECT_VERSION}"
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
+        JUCE_USE_MP3AUDIOFORMAT=1
+        JUCE_USE_FLAC=1
+        JUCE_USE_OGGVORBIS=1
         JUCE_DISPLAY_SPLASH_SCREEN=0)
     if(REVOICE_HAS_ORT)
         target_include_directories(${tgt} PRIVATE ${REVOICE_ORT_INCLUDE_DIR})
