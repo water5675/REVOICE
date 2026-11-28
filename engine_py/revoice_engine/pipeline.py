@@ -51,22 +51,59 @@ class ClearerVoiceStage:
         self.cv = ClearVoice(task=task, model_names=[model_name])
         self.on_cpu = False
 
-    def __call__(self, x):
-        try:
+    def _run(self, x):
+        import torch
+        with torch.inference_mode():
             y = self.cv(x[None, :].astype(np.float32), False)
-        except Exception as e:
-            if self.on_cpu:
-                raise
-            # CUDA failure (unsupported GPU architecture, missing NVRTC/cuDNN DLLs, out of memory...):
-            # retry the same model on the CPU instead of failing the job
-            log.warning("%s failed on GPU (%s) - retrying on CPU", self.name, str(e).strip().splitlines()[-1] if str(e).strip() else e)
-            import torch
+        return quality.fit_length(np.asarray(y, dtype=np.float32).reshape(-1), len(x))
+
+    def _chunked(self, x, chunk_s, overlap_s=1.0, sr=48000):
+        """Process in overlapping chunks (linear cross-fades) so GPU memory does not grow with the take length."""
+        import torch
+        n, L, O = len(x), int(chunk_s * sr), int(overlap_s * sr)
+        if n <= L:
+            return self._run(x)
+        out = np.zeros(n, np.float32); wsum = np.zeros(n, np.float32)
+        step = L - O
+        for s in range(0, n, step):
+            e = min(n, s + L)
+            y = self._run(x[s:e])
+            w = np.ones(e - s, np.float32)
+            if s > 0:
+                k = min(O, e - s); w[:k] = np.linspace(0, 1, k, dtype=np.float32)
+            if e < n:
+                k = min(O, e - s); w[-k:] = np.minimum(w[-k:], np.linspace(1, 0, k, dtype=np.float32))
+            out[s:e] += y * w; wsum[s:e] += w
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+            if e >= n:
+                break
+        return out / np.maximum(wsum, 1e-6)
+
+    def __call__(self, x):
+        import torch
+
+        def is_oom(err):
+            return isinstance(err, getattr(torch.cuda, "OutOfMemoryError", ())) or "out of memory" in str(err).lower()
+
+        if not self.on_cpu:
+            # ~8 s chunks; on GPU out-of-memory retry with smaller chunks, then fall back to the CPU
+            for chunk_s in (8.0, 4.0, 2.0):
+                try:
+                    return self._chunked(x, chunk_s)
+                except Exception as e:
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                    if is_oom(e):
+                        log.warning("%s: GPU out of memory with %.0f s chunks - retrying smaller", self.name, chunk_s)
+                        continue
+                    # other CUDA failures (unsupported GPU architecture, missing NVRTC/cuDNN DLLs...)
+                    log.warning("%s failed on GPU (%s)", self.name, str(e).strip().splitlines()[-1] if str(e).strip() else e)
+                    break
+            log.warning("%s: retrying on CPU", self.name)
             _force_cpu(self.cv)
             self.on_cpu = True
-            y = self.cv(x[None, :].astype(np.float32), False)
-        return np.asarray(y, dtype=np.float32).reshape(-1)
+        return self._chunked(x, 8.0)
 
 
 class GenerativeStage:

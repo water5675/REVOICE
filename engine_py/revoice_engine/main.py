@@ -2,6 +2,8 @@ import os
 # ClearerVoice's super-resolution model uses @torch.jit.script; on Windows/CUDA the TorchScript
 # fuser compiles kernels at run time (NVRTC), which fails on many setups. Run it as plain PyTorch.
 os.environ.setdefault("PYTORCH_JIT", "0")
+# reduce fragmentation when chunks of different sizes are processed back to back
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 import argparse
 import json
 import logging
