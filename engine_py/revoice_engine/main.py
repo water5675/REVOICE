@@ -26,6 +26,10 @@ def main(argv=None):
     job = json.loads(Path(args.job).read_text())
 
     logging.basicConfig(filename=job.get("log"), level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    # native crashes (access violations in CUDA/torch) leave no Python traceback: dump stacks to the log
+    import faulthandler
+    _fh = open(job["log"], "a") if job.get("log") else sys.stderr
+    faulthandler.enable(file=_fh, all_threads=True)
     log = logging.getLogger("revoice")
     prog_file = job.get("progress")
 

@@ -114,6 +114,7 @@ bool DeepRestoreClient::run (const juce::AudioBuffer<float>& in48, juce::AudioBu
         error = "Deep Restore engine failed (exit " + juce::String ((int) code) + ")";
         const auto why = repFile.existsAsFile() ? juce::JSON::parse (repFile).getProperty ("error", "").toString() : juce::String();
         if (why.isNotEmpty()) error << ": " << why;
+        else if ((juce::uint32) code == 0xC0000005u) error << ": the Python engine crashed (access violation, usually out of memory in PyTorch/CUDA)";
         error << "\nFull log: " << logFile.getFullPathName();
         jobDir.getChildFile ("keep").create();   // keep the job folder for diagnosis
         return false;

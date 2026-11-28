@@ -67,6 +67,7 @@ class ClearerVoiceStage:
         step = L - O
         for s in range(0, n, step):
             e = min(n, s + L)
+            log.info("%s: %.1f-%.1f s on %s", self.name, s / sr, e / sr, "cpu" if self.on_cpu else "gpu")
             y = self._run(x[s:e])
             w = np.ones(e - s, np.float32)
             if s > 0:
