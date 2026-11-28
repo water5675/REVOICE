@@ -188,6 +188,13 @@ bool OfflineRenderer::render (const OfflineJob& job, juce::AudioBuffer<float>& o
                  + " / recon " + juce::String ((juce::int64) (ar.vocalLoss + ar.pitchDrift + ar.addedEnergy + ar.nonFinite))
                  + ", inference errors " + juce::String ((juce::int64) chain.getStatus().inferenceErrors.load()));
     }
+    if (job.params.leveler > 0.0f)
+    {
+        prog (0.99f, "Levelling");
+        juce::String lr;
+        levelOffline (out, job.sampleRate, job.params.leveler, &lr);
+        rep.add (lr);
+    }
     const double secs = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
     rep.add ("Render time " + juce::String (secs, 1) + " s (" + juce::String (((double) n / fs) / std::max (1e-3, secs), 1) + "x real time)");
     report = rep.joinIntoString ("\n");

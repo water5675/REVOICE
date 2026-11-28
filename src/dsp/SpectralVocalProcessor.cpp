@@ -3,6 +3,22 @@
 
 namespace revoice
 {
+/** Long-term spectrum of a clear, present studio vocal relative to the 0.5-2 kHz level (dB). */
+static float clearVocalTarget (float f) noexcept
+{
+    static const float pts[][2] = { { 80, -4 }, { 120, -1 }, { 200, 0 }, { 300, -1 }, { 500, 0 }, { 2000, 0 }, { 3000, -3 }, { 4000, -5 },
+                                    { 6000, -8 }, { 8000, -11 }, { 10000, -14 }, { 12000, -17 }, { 16000, -24 }, { 20000, -32 } };
+    constexpr int n = (int) (sizeof (pts) / sizeof (pts[0]));
+    if (f <= pts[0][0]) return pts[0][1];
+    for (int i = 1; i < n; ++i)
+        if (f <= pts[i][0])
+        {
+            const float t = std::log (f / pts[i - 1][0]) / std::log (pts[i][0] / pts[i - 1][0]);
+            return pts[i - 1][1] + t * (pts[i][1] - pts[i - 1][1]);
+        }
+    return pts[n - 1][1];
+}
+
 static float smoothWindow (float f, float a, float b, float c, float d) noexcept
 {
     // 0 below a, raised-cosine rise to 1 at b, 1 until c, fall to 0 at d
@@ -72,6 +88,7 @@ void SpectralVocalProcessor::prepare (int fftOrder, int hop)
     aRev = onePoleCoeff (0.004f, frameRate);
     aHarshAtt = onePoleCoeff (0.003f, frameRate);
     aHarshRel = onePoleCoeff (0.06f, frameRate);
+    aSib = onePoleCoeff (0.06f, frameRate);
     aDetail = onePoleCoeff (1.0f, frameRate);
     aLt = onePoleCoeff (4.0f, frameRate);
     aHarshLt = onePoleCoeff (3.0f, frameRate);
@@ -95,7 +112,7 @@ void SpectralVocalProcessor::reset()
     std::fill (detailGain.begin(), detailGain.end(), 0.0f);
     std::fill (idCorr.begin(), idCorr.end(), 0.0f);
     for (auto& t : refFloorT) t.prepare (std::max (1, (int) (frameRate * 0.19f)), 8, -60.0f);
-    histPos = 0; harshLtInit = false; harshLt = 0.0f;
+    histPos = 0; harshLtInit = false; harshLt = 0.0f; sibRed = 0.0f;
     prevDb = -120.0f; decayLen = 0; t60CandPos = 0; t60CandCount = 0; t60 = 0.5f;
     cutoffHz = 24000.0f; cutoffUpdateCounter = 0; cutoffBin = B; bweActive = false; bwePhase = 0.0;
     activeFrames = 0;
@@ -246,7 +263,8 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
             prefix[0] = 0.0f;
             for (int k = 0; k < B; ++k)
             {
-                Ldb[(size_t) k] = powToDb (P[(size_t) k] * gRev[(size_t) k] * gRev[(size_t) k], -120.0f);
+                // analyse what will be heard: after de-reverb and the (slowly varying) Vocal Detail EQ
+                Ldb[(size_t) k] = powToDb (P[(size_t) k] * gRev[(size_t) k] * gRev[(size_t) k], -120.0f) + bandToBin (detailGain, k);
                 prefix[(size_t) k + 1] = prefix[(size_t) k] + Ldb[(size_t) k];
             }
             auto meanDb = [&](float f0, float f1)
@@ -261,6 +279,16 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
                 harshLt = aHarshLt * harshLt + (1.0f - aHarshLt) * hb;
             }
             const float extra = harshLtInit ? clampv ((hb - harshLt - 3.0f) * 0.6f, 0.0f, 6.0f) : 0.0f;
+            // de-esser: sibilance (5-10 kHz) louder than the vocal body (1-4 kHz) minus 6 dB -> reduce, max 8 dB
+            auto bandPowDb = [&](float f0, float f1)     // true band power (sum), not a mean of dB values
+            {
+                const int k0 = clampv ((int) (f0 / binHz), 0, B - 1), k1 = clampv ((int) (f1 / binHz), k0 + 1, B);
+                double acc = 0.0;
+                for (int k = k0; k < k1; ++k) acc += std::pow (10.0, Ldb[(size_t) k] * 0.1);
+                return (float) (10.0 * std::log10 (acc + 1e-20));
+            };
+            const float sibTarget = clampv ((bandPowDb (5000.0f, 10000.0f) - bandPowDb (1000.0f, 4000.0f) + 6.0f) * 0.8f, 0.0f, 8.0f);
+            sibRed = sibTarget > sibRed ? sibTarget : sibTarget + aSib * (sibRed - sibTarget);
             for (int k = 1; k < B; ++k)
             {
                 const float f = (float) k * binHz;
@@ -275,6 +303,8 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
                 }
                 target += extra * smoothWindow (f, 2000.0f, 2500.0f, 7000.0f, 8500.0f);
                 target *= amt;
+                // the de-esser reaches full strength from ~40 % De-Harsh (resonance/harshness stay proportional)
+                target += sibRed * std::min (1.0f, amt * 2.5f) * smoothWindow (f, 4200.0f, 5000.0f, 10000.0f, 11500.0f);
                 const float c = target > harshRed[(size_t) k] ? aHarshAtt : aHarshRel;
                 harshRed[(size_t) k] = target + c * (harshRed[(size_t) k] - target);
             }
@@ -308,12 +338,9 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
             const float ltn = ltMain[(size_t) b] - norm;
             float C = 0.0f;
             if (f >= 1200.0f)
-            {
-                const float target = -5.5f * std::log2 (f / 1000.0f);
-                C = clampv (target - ltn, -6.0f, 8.0f);
-            }
-            else if (f >= 150.0f && f <= 500.0f)
-                C = std::min (0.0f, clampv (3.0f - ltn, -6.0f, 0.0f));
+                C = clampv (clearVocalTarget (f) - ltn, -6.0f, 12.0f);
+            else if (f >= 80.0f && f <= 700.0f)
+                C = std::min (0.0f, clampv (clearVocalTarget (f) - ltn, -6.0f, 0.0f));   // trim mud / boxiness only
             if (C > 0.0f && bandMain[(size_t) b] - refFloor[(size_t) b] < 8.0f) C = 0.0f;   // never lift noise
             if (bweActive && f > fc) C = std::min (C, 0.0f);
             detailGain[(size_t) b] = aDetail * detailGain[(size_t) b] + (1.0f - aDetail) * C * amt;
@@ -346,7 +373,13 @@ void SpectralVocalProcessor::processFrame (const PitchTracker::Result& pitch) no
     for (int k = 0; k < B; ++k)
     {
         const float gdb = -harshRed[(size_t) k] + bandToBin (detailGain, k) + bandToBin (idCorr, k);
-        Y[(size_t) k] *= gRev[(size_t) k] * dbToGain (gdb);
+        float g = gRev[(size_t) k] * dbToGain (gdb);
+        if (params.detail > 0.0f)
+        {
+            const float r = 75.0f / std::max (1.0f, (float) k * binHz);
+            g *= lerpf (1.0f, 1.0f / std::sqrt (1.0f + r * r * r * r), std::min (1.0f, params.detail * 2.0f));   // rumble low-cut
+        }
+        Y[(size_t) k] *= g;
     }
 
     // ---------------- Harmonic Recovery (bandwidth extension above the detected cutoff)

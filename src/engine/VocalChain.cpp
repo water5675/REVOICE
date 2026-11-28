@@ -26,7 +26,7 @@ namespace
 int VocalChain::predictLatency (bool offline)
 {
     const auto l = computeLayout (offline);
-    return l.Dc + std::max (l.Dd, l.Dr) + l.Ds;
+    return l.Dc + std::max (l.Dd, l.Dr) + l.Ds + kLimiterLookahead;
 }
 
 int VocalChain::predictBlockSize() { return computeLayout (false).H; }
@@ -75,7 +75,12 @@ void VocalChain::prepare (const ChainConfig& c, juce::String& statusText)
     mic.prepare (H);
 
     for (auto* v : { &xd, &ref, &xn, &xr, &xe, &yDfn, &y, &ys }) v->assign ((size_t) H, 0.0f);
-    totalLatency = l.Dc + ND + l.Ds;
+    totalLatency = l.Dc + ND + l.Ds + kLimiterLookahead;
+    leveler.prepare (H);
+    exHp1 = Biquad::highpass (kInternalRate, 2500, 0.707); exHp2 = exHp1;
+    exLp1 = Biquad::lowpass (kInternalRate, 7000, 0.707); exLp2 = exLp1;
+    exOut1 = Biquad::highpass (kInternalRate, 7000, 0.707); exOut2 = exOut1;
+    aEx = onePoleCoeff (0.5f, (float) kInternalRate);
     statusText = notes.joinIntoString ("; ");
     reset();
 }
@@ -86,7 +91,9 @@ void VocalChain::reset()
     refDelay.reset(); dfnPad.reset(); recPad.reset(); extDelay.reset();
     pitchRef.reset(); pitchDfn.reset(); pitchRec.reset();
     level.reset(); breath.reset(); artDfn.reset(); artRec.reset();
-    spectral.reset(); mic.reset();
+    spectral.reset(); mic.reset(); leveler.reset();
+    for (auto* b : { &exHp1, &exHp2, &exLp1, &exLp2, &exOut1, &exOut2 }) b->reset();
+    exMidMs = exGenMs = 0.0f;
 }
 
 void VocalChain::process (const float* in, float* out, int n, const float* externalRecon) noexcept
@@ -159,6 +166,20 @@ void VocalChain::process (const float* in, float* out, int n, const float* exter
     else std::copy (yDfn.begin(), yDfn.end(), y.begin());
     status.fallback = std::max (fbDfn, fbRec);
 
+    // ---- 5b. air exciter (part of Vocal Detail): ~-20 dB of harmonics above 7 kHz.
+    //          Runs BEFORE the spectral stage so the de-esser (De-Harsh) also controls what it adds.
+    if (p.detail > 0.0f)
+        for (int i = 0; i < n; ++i)
+        {
+            const float v = y[(size_t) i];
+            const float band = exLp2.process (exLp1.process (exHp2.process (exHp1.process (v))));
+            const float gen = exOut2.process (exOut1.process (std::tanh (band * 4.0f) * 0.25f));
+            exMidMs = aEx * exMidMs + (1.0f - aEx) * v * v;
+            exGenMs = aEx * exGenMs + (1.0f - aEx) * gen * gen;
+            const float norm = std::sqrt (exMidMs / (exGenMs + 1e-12f));
+            y[(size_t) i] = v + p.detail * 0.1f * std::min (norm, 30.0f) * gen;
+        }
+
     // ---- 6. spectral DSP stage (guarded against the aligned reference)
     SpectralVocalProcessor::Params sp;
     sp.deReverb = p.deReverb; sp.deHarsh = p.deHarsh; sp.detail = p.detail; sp.harmonic = p.harmonic;
@@ -167,8 +188,12 @@ void VocalChain::process (const float* in, float* out, int n, const float* exter
     spectral.setParams (sp);
     spectral.process (y.data(), ref.data(), ys.data(), n, pr);
 
-    // ---- 7. microphone profile
+    // ---- 8. microphone profile
     mic.update (p.micProfile);
     mic.process (ys.data(), out, n);
+
+    // ---- 9. Leveler (live). Offline renders use the look-ahead version after the render instead,
+    //         but the limiter delay is always present so latency never changes.
+    leveler.process (out, n, cfg.offline ? 0.0f : p.leveler);
 }
 } // namespace revoice

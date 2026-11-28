@@ -62,7 +62,7 @@ private:
     int nb = 0;
     std::vector<float> bandMain, bandRef, refFloor, ltMain, ltRef, detailGain, idCorr, tmpBand;
     std::vector<MinTracker> refFloorT;
-    float harshLt = 0.0f; bool harshLtInit = false;
+    float harshLt = 0.0f; bool harshLtInit = false; float sibRed = 0.0f, aSib = 0.0f;
     float aDetail = 0.0f, aLt = 0.0f, aHarshLt = 0.0f, aIdAtt = 0.0f, aIdRel = 0.0f, aHarshAtt = 0.0f, aHarshRel = 0.0f, aRev = 0.0f, aPsd = 0.0f;
 
     // T60 estimation

@@ -3,6 +3,7 @@
 #include "../dsp/SpectralVocalProcessor.h"
 #include "../dsp/VoiceAnalysis.h"
 #include "../dsp/MicProfiles.h"
+#include "../dsp/Leveler.h"
 #include "../ai/DeepFilterStream.h"
 #include "../ai/RevoiceModel.h"
 
@@ -12,7 +13,7 @@ namespace revoice
 struct ChainParams
 {
     float aiRecon = 0.7f, noiseRemoval = 0.6f, deReverb = 0.0f, deClip = 0.0f, deHarsh = 0.0f,
-          detail = 0.0f, harmonic = 0.0f, identity = 0.7f, breath = 0.6f;
+          detail = 0.0f, harmonic = 0.0f, identity = 0.7f, breath = 0.6f, leveler = 0.0f;
     int micProfile = 0;
 };
 
@@ -83,6 +84,10 @@ private:
     ArtifactDetector artDfn, artRec;
     SpectralVocalProcessor spectral;
     MicProfileProcessor mic;
+    LiveLeveler leveler;
+    // subtle "air" exciter for Vocal Detail: harmonics of 2.5-7 kHz content placed above 7 kHz
+    Biquad exHp1, exHp2, exLp1, exLp2, exOut1, exOut2;
+    float exMidMs = 0.0f, exGenMs = 0.0f, aEx = 0.0f;
     std::vector<float> xd, ref, xn, xr, xe, yDfn, y, ys;
 };
 } // namespace revoice

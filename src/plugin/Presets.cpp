@@ -16,6 +16,10 @@ const std::vector<FactoryPreset>& factoryPresets()
         { "Harmonies / Stacks", { { noise, 50 }, { aiRecon, 50 }, { deHarsh, 40 }, { detail, 20 }, { identity, 90 }, { breath, 40 } } },
         { "Ad-libs (keep FX)", { { noise, 40 }, { aiRecon, 40 }, { deClip, 20 }, { identity, 95 }, { breath, 70 }, { dryWet, 85 } } },
         { "Phone Demo Rescue", { { noise, 80 }, { aiRecon, 85 }, { deClip, 60 }, { deReverb, 40 }, { deHarsh, 30 }, { detail, 60 }, { harmonic, 70 }, { identity, 65 }, { mode, 2 } } },
+        // Derived from the clover_2026-11-27 Deep Restore take: that output measured very dark (2-4 kHz at -18 dB,
+        // 4-8 kHz at -28 dB vs. the mids), boomy (+8.6 dB at 80-250 Hz) and uneven (4.9 dB phrase-to-phrase).
+        { "Crisp & Leveled", { { aiRecon, 80 }, { noise, 80 }, { deClip, 50 }, { deHarsh, 35 }, { detail, 100 }, { harmonic, 50 },
+                               { identity, 70 }, { breath, 40 }, { leveler, 100 }, { mic, 0 } } },
         { "Untreated Room", { { noise, 60 }, { aiRecon, 60 }, { deReverb, 65 }, { detail, 25 }, { identity, 75 }, { breath, 60 } } },
     };
     return p;

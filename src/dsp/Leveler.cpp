@@ -1,0 +1,207 @@
+#include "Leveler.h"
+#include "Resampler.h"
+
+namespace revoice
+{
+// ---------------------------------------------------------------- live
+void LiveLeveler::prepare (int blockSize)
+{
+    kw.prepare (kInternalRate);
+    const float blocksPerSec = (float) kInternalRate / (float) blockSize;
+    aPhrase = onePoleCoeff (1.6f, blocksPerSec);
+    aGain = onePoleCoeff (0.3f, blocksPerSec);
+    aMaxDecay = 3.0f / blocksPerSec;                       // gate reference decays 3 dB/s
+    aAtt = onePoleCoeff (0.005f, (float) kInternalRate);
+    aRel = onePoleCoeff (0.12f, (float) kInternalRate);
+    aRms = onePoleCoeff (0.01f, (float) kInternalRate);
+    aLimRel = onePoleCoeff (0.08f, (float) kInternalRate);
+    delay.assign ((size_t) kLimiterLookahead + 1, 0.0f);
+    peakWin.assign ((size_t) kLimiterLookahead + 1, 0.0f);
+    reset();
+}
+
+void LiveLeveler::reset()
+{
+    kw.reset(); phraseMs = 0.0f; gainDb = 0.0f; maxLoud = -70.0f; compEnv = 0.0f; rmsAcc = 0.0f; limGain = 1.0f; init = false;
+    std::fill (delay.begin(), delay.end(), 0.0f); std::fill (peakWin.begin(), peakWin.end(), 0.0f); dpos = 0;
+}
+
+void LiveLeveler::process (float* x, int n, float amount) noexcept
+{
+    // 1) phrase loudness (K-weighted, gated) -> target gain
+    double ms = 0.0;
+    for (int i = 0; i < n; ++i) { const float k = kw.process (x[i]); ms += (double) k * k; }
+    ms /= std::max (1, n);
+    const float blockDb = (float) (-0.691 + 10.0 * std::log10 (ms + 1e-12));
+    maxLoud = std::max (maxLoud - aMaxDecay, blockDb);
+    float targetDb = gainDb;
+    if (amount > 0.0f && blockDb > maxLoud - 30.0f && blockDb > -60.0f)
+    {
+        phraseMs = init ? aPhrase * phraseMs + (1.0f - aPhrase) * (float) ms : (float) ms;
+        init = true;
+        const float phraseDb = -0.691f + 10.0f * std::log10 (phraseMs + 1e-12f);
+        targetDb = clampv (kLevelerTargetLufs - phraseDb, -8.0f * amount, 8.0f * amount);
+    }
+    if (amount <= 0.0f) targetDb = 0.0f;
+    const float g0 = dbToGain (gainDb);
+    gainDb = aGain * gainDb + (1.0f - aGain) * targetDb;
+    const float g1 = dbToGain (gainDb);
+
+    const float ratio = 1.0f + 2.0f * amount, thrDb = -15.0f;
+    const float ceiling = dbToGain (kLimiterCeilingDb);
+    const int L = kLimiterLookahead, size = L + 1;
+    for (int i = 0; i < n; ++i)
+    {
+        float v = x[i] * (g0 + (g1 - g0) * (float) (i + 1) / (float) n);
+        // 2) gentle RMS compressor
+        if (amount > 0.0f)
+        {
+            rmsAcc = aRms * rmsAcc + (1.0f - aRms) * v * v;
+            const float r = std::sqrt (rmsAcc);
+            compEnv = r > compEnv ? aAtt * compEnv + (1.0f - aAtt) * r : aRel * compEnv + (1.0f - aRel) * r;
+            const float lvl = gainToDb (compEnv, -120.0f);
+            if (lvl > thrDb) v *= dbToGain ((thrDb - lvl) * (1.0f - 1.0f / ratio));
+        }
+        // 3) look-ahead peak limiter (always active: protects the -1 dBFS ceiling)
+        peakWin[(size_t) dpos] = std::abs (v);
+        float pk = 0.0f;
+        for (float p : peakWin) pk = std::max (pk, p);
+        const float need = pk > ceiling ? ceiling / pk : 1.0f;
+        limGain = need < limGain ? need : aLimRel * limGain + (1.0f - aLimRel) * need;
+        const int rd = (dpos + 1) % size;           // oldest sample = L samples ago
+        const float out = delay[(size_t) rd] * limGain;
+        delay[(size_t) dpos] = v;
+        dpos = rd;
+        x[i] = clampv (out, -ceiling, ceiling);
+    }
+}
+
+// ---------------------------------------------------------------- offline
+void levelOffline (juce::AudioBuffer<float>& buf, double fsD, float amount, juce::String* report)
+{
+    const int C = buf.getNumChannels(), N = buf.getNumSamples();
+    const int fs = (int) std::lround (fsD);
+    if (amount <= 0.0f || C == 0 || N < fs) return;
+
+    // 1) phrase loudness (400 ms K-weighted, gated), centred 1.6 s phrase window, ride to target
+    std::vector<double> pw ((size_t) N, 0.0);
+    for (int c = 0; c < C; ++c)
+    {
+        KWeighting k; k.prepare (fsD);
+        const float* x = buf.getReadPointer (c);
+        for (int i = 0; i < N; ++i) { const float v = k.process (x[i]); pw[(size_t) i] += (double) v * v / C; }
+    }
+    std::vector<double> cs ((size_t) N + 1, 0.0);
+    for (int i = 0; i < N; ++i) cs[(size_t) i + 1] = cs[(size_t) i] + pw[(size_t) i];
+    const int hop = fs / 100, win = (int) (0.4 * fs), F = N / hop + 1;
+    std::vector<double> lk ((size_t) F);
+    double lmax = -200.0;
+    for (int f = 0; f < F; ++f)
+    {
+        const int c0 = f * hop, lo = std::max (0, c0 - win / 2), hi = std::min (N, c0 + win / 2);
+        const double ms = (cs[(size_t) hi] - cs[(size_t) lo]) / std::max (1, hi - lo);
+        lk[(size_t) f] = -0.691 + 10.0 * std::log10 (ms + 1e-12);
+        lmax = std::max (lmax, lk[(size_t) f]);
+    }
+    const int half = 80;   // +/- 0.8 s
+    std::vector<double> gdb ((size_t) F, 0.0);
+    double last = 0.0;
+    for (int f = 0; f < F; ++f)
+    {
+        double s = 0.0; int cnt = 0;
+        for (int j = std::max (0, f - half); j < std::min (F, f + half); ++j)
+            if (lk[(size_t) j] > lmax - 30.0) { s += std::pow (10.0, lk[(size_t) j] / 10.0); ++cnt; }
+        if (cnt > 0) last = clampv ((double) kLevelerTargetLufs - 10.0 * std::log10 (s / cnt), -8.0 * amount, 8.0 * amount);
+        gdb[(size_t) f] = last;      // holds through gaps
+    }
+    {   // zero-phase smoothing (~0.3 s)
+        const double a = std::exp (-2.0 * 3.14159265358979 * 0.6 / 100.0);
+        for (int f = 1; f < F; ++f) gdb[(size_t) f] = a * gdb[(size_t) f - 1] + (1 - a) * gdb[(size_t) f];
+        for (int f = F - 2; f >= 0; --f) gdb[(size_t) f] = a * gdb[(size_t) f + 1] + (1 - a) * gdb[(size_t) f];
+    }
+    for (int i = 0; i < N; ++i)
+    {
+        const double pos = (double) i / hop;
+        const int f0 = std::min (F - 1, (int) pos), f1 = std::min (F - 1, f0 + 1);
+        const double g = gdb[(size_t) f0] + (pos - f0) * (gdb[(size_t) f1] - gdb[(size_t) f0]);
+        const float gl = (float) std::pow (10.0, g / 20.0);
+        for (int c = 0; c < C; ++c) buf.getWritePointer (c)[i] *= gl;
+    }
+
+    // 2) gentle RMS compressor (threshold at the 90th percentile of the vocal's 10 ms RMS)
+    std::vector<float> rmsDb ((size_t) N);
+    {
+        const int w = fs / 100; double acc = 0.0;
+        std::vector<double> m2 ((size_t) N, 0.0);
+        for (int c = 0; c < C; ++c) { const float* x = buf.getReadPointer (c); for (int i = 0; i < N; ++i) m2[(size_t) i] += (double) x[i] * x[i] / C; }
+        for (int i = 0; i < N; ++i)
+        {
+            acc += m2[(size_t) i]; if (i >= w) acc -= m2[(size_t) (i - w)];
+            rmsDb[(size_t) i] = (float) (10.0 * std::log10 (std::max (acc, 0.0) / w + 1e-18));
+        }
+    }
+    const float rmax = *std::max_element (rmsDb.begin(), rmsDb.end());
+    std::vector<float> loud; loud.reserve ((size_t) N / 4);
+    for (float v : rmsDb) if (v > rmax - 40.0f) loud.push_back (v);
+    float compGr95 = 0.0f;
+    if (! loud.empty())
+    {
+        std::nth_element (loud.begin(), loud.begin() + (long) (loud.size() * 9 / 10), loud.end());
+        const float thr = loud[loud.size() * 9 / 10];
+        const float ratio = 1.0f + 2.0f * amount;
+        const float aA = std::exp (-1.0f / (0.005f * fs)), aR = std::exp (-1.0f / (0.12f * fs));
+        std::vector<float> gr ((size_t) N);
+        float env = -120.0f;
+        for (int i = 0; i < N; ++i)
+        {
+            const float v = rmsDb[(size_t) i];
+            env = v > env ? aA * env + (1 - aA) * v : aR * env + (1 - aR) * v;
+            gr[(size_t) i] = env > thr ? (thr - env) * (1.0f - 1.0f / ratio) : 0.0f;
+        }
+        std::vector<float> tmp = gr; std::sort (tmp.begin(), tmp.end());
+        compGr95 = -tmp[tmp.size() / 20];
+        for (int i = 0; i < N; ++i) { const float g = dbToGain (gr[(size_t) i]); for (int c = 0; c < C; ++c) buf.getWritePointer (c)[i] *= g; }
+    }
+
+    // 3) normalise to the target loudness, then true-peak limit (4x oversampled peak detection)
+    const float lufs = integratedLoudness (buf.getArrayOfReadPointers(), C, N, fsD);
+    if (lufs > -69.0f) buf.applyGain (dbToGain (kLevelerTargetLufs - lufs));
+    std::vector<float> tp ((size_t) N, 0.0f);
+    for (int c = 0; c < C; ++c)
+    {
+        auto up = resampleOffline (buf.getReadPointer (c), N, fs, fs * 4);
+        for (int i = 0; i < N; ++i)
+            for (int j = 0; j < 4; ++j)
+                if ((size_t) (4 * i + j) < up.size()) tp[(size_t) i] = std::max (tp[(size_t) i], std::abs (up[(size_t) (4 * i + j)]));
+    }
+    const float ceiling = dbToGain (kLimiterCeilingDb);
+    const int la = std::max (1, (int) (0.002 * fs));
+    std::vector<float> need ((size_t) N), gmin ((size_t) N), gg ((size_t) N);
+    for (int i = 0; i < N; ++i) need[(size_t) i] = tp[(size_t) i] > ceiling ? ceiling / tp[(size_t) i] : 1.0f;
+    for (int i = 0; i < N; ++i)
+    {
+        float m = 1.0f;
+        for (int j = std::max (0, i - la); j <= std::min (N - 1, i + la); ++j) m = std::min (m, need[(size_t) j]);
+        gmin[(size_t) i] = m;
+    }
+    const float aL = std::exp (-1.0f / (0.08f * fs));
+    float cur = 1.0f, minG = 1.0f; int limited = 0;
+    for (int i = 0; i < N; ++i)
+    {
+        const float v = gmin[(size_t) i];
+        cur = v < cur ? v : aL * cur + (1 - aL) * v;
+        gg[(size_t) i] = cur;
+    }
+    for (int i = 0; i < N; ++i)   // short moving average, padded with unity gain at the edges
+    {
+        double s = 0.0;
+        for (int j = i - la / 2; j < i - la / 2 + la; ++j) s += (j >= 0 && j < N) ? gg[(size_t) j] : 1.0;
+        const float g = std::min ((float) (s / la), gmin[(size_t) i] > 0.999f ? 1.0f : (float) (s / la));
+        minG = std::min (minG, g); if (g < dbToGain (-1.0f)) ++limited;
+        for (int c = 0; c < C; ++c) { float* x = buf.getWritePointer (c); x[i] = clampv (x[i] * g, -ceiling, ceiling); }
+    }
+    if (report != nullptr)
+        *report = "Leveler: phrases to " + juce::String (kLevelerTargetLufs, 0) + " LUFS, compressor " + juce::String (compGr95, 1)
+                  + " dB (95th pct), limiter max " + juce::String (gainToDb (minG), 1) + " dB (" + juce::String (100.0 * limited / N, 2) + " % of time > 1 dB)";
+}
+} // namespace revoice

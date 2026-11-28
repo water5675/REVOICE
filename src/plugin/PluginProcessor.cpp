@@ -73,6 +73,7 @@ ChainParams RevoiceProcessor::currentChainParams() const noexcept
     p.harmonic = param (pid::harmonic) * 0.01f;
     p.identity = param (pid::identity) * 0.01f;
     p.breath = param (pid::breath) * 0.01f;
+    p.leveler = param (pid::leveler) * 0.01f;
     p.micProfile = (int) param (pid::mic);
     return p;
 }

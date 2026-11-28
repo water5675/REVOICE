@@ -12,6 +12,7 @@ inline constexpr const char* detail       = "vocalDetail";
 inline constexpr const char* harmonic     = "harmonicRecovery";
 inline constexpr const char* identity     = "identity";
 inline constexpr const char* breath       = "breath";
+inline constexpr const char* leveler      = "leveler";
 inline constexpr const char* mic          = "micProfile";
 inline constexpr const char* dryWet       = "dryWet";
 inline constexpr const char* inGain       = "inputGain";

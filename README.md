@@ -16,11 +16,12 @@ Everything runs locally. No paid APIs.
 | **Noise Removal** | DeepFilterNet3 (48 kHz streaming ONNX). 0 % = untouched, 100 % = full model output. |
 | **De-Reverb** | Late-reverberation spectral suppression with blind T60 estimation. |
 | **De-Clipping** | Clipped-plateau detection and least-squares AR (LSAR) interpolation. |
-| **De-Harsh** | Dynamic resonance suppression (1.5–12 kHz) + dynamic 2.5–7 kHz harshness control. |
-| **Vocal Detail** | Slow adaptive matching EQ toward a studio-vocal long-term spectrum; never lifts noise-only bands. |
+| **De-Harsh** | Dynamic resonance suppression (1.5–12 kHz), 2.5–7 kHz harshness control and a de-esser (5–10 kHz, full strength from ~40 %). |
+| **Vocal Detail** | Adaptive matching EQ toward a clear studio-vocal spectrum (up to +12 dB presence/air, trims 80–700 Hz mud, 75 Hz rumble cut) plus a subtle air exciter; never lifts noise-only bands. |
 | **Harmonic Recovery** | Bandwidth extension for band-limited takes (cutoff detection + f0-aligned band replication). Deep Restore adds MossFormer2_SR_48K. |
 | **Voice Identity** | Limits how far neural stages may change strong vocal bands relative to your recording. |
 | **Breath Preservation** | Breath detector that caps noise suppression on breaths. |
+| **Leveler** | Rides every phrase to the same loudness (−18 LUFS), gentle 3:1 compression, −1 dB peak limiter. Studio/Deep Restore level with look-ahead over the whole take. |
 | **Microphone Profile** | Character curves (Modern Condenser, Warm Tube, Vintage Studio, Broadcast Dynamic, Transparent) or your own **measured CSV**. These are approximations, not emulations of specific microphones — see [docs/MIC_PROFILES.md](docs/MIC_PROFILES.md). |
 | **Dry/Wet, Input, Output** | Time-aligned mix and gain. |
 | **A / B + Level-matched** | A = original, B = REVOICE; B is gain-matched to A's loudness (running K-weighted in Live, BS.1770 integrated in Preview). |

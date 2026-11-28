@@ -21,6 +21,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     pct (harmonic, "Harmonic Recovery", 0.0f);
     pct (identity, "Voice Identity Preservation", 70.0f);
     pct (breath,   "Breath Preservation", 60.0f);
+    pct (leveler,  "Leveler", 0.0f);
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { mic, 1 }, "Microphone Profile", revoice::micProfileNames(), 0));
     pct (dryWet,   "Dry/Wet", 100.0f);
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { inGain, 1 }, "Input Gain", NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f,

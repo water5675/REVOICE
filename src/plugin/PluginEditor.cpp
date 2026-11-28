@@ -154,6 +154,7 @@ RevoiceEditor::RevoiceEditor (RevoiceProcessor& p) : juce::AudioProcessorEditor 
         { pid::harmonic, "Harmonic Recovery", "Rebuilds missing top end on band-limited recordings (f0-aligned band replication)." },
         { pid::identity, "Voice Identity",    "Limits how far neural stages may change the level of strong vocal bands versus your recording." },
         { pid::breath,   "Breath Preservation", "Keeps breaths: caps noise suppression on detected breaths." },
+        { pid::leveler,  "Leveler", "Rides every phrase to the same loudness (-18 LUFS), then gentle 3:1 compression and a -1 dB peak limiter. Studio/Deep use look-ahead levelling over the whole take." },
         { pid::inGain,   "Input",  "Input gain (applied before processing; captures store the raw input)." },
         { pid::outGain,  "Output", "Output gain." },
         { pid::dryWet,   "Dry/Wet", "Time-aligned mix of the original and processed signal." },
@@ -338,21 +339,20 @@ void RevoiceEditor::resized()
     sideArea = b.removeFromRight (250); b.removeFromRight (8);
     knobArea = b;
 
-    // 9 main knobs in a 5 + 4 grid
+    // 10 main knobs in a 5 + 5 grid
     auto ka = knobArea.reduced (8);
     const int rowH = ka.getHeight() / 2;
     for (int r = 0; r < 2; ++r)
     {
         auto row = ka.removeFromTop (rowH);
-        const int count = r == 0 ? 5 : 4;
+        const int count = 5;
         const int w = row.getWidth() / 5;
-        if (r == 1) row.removeFromLeft (w / 2);
         for (int i = 0; i < count; ++i) knobs[(size_t) (r * 5 + i)]->setBounds (row.removeFromLeft (w).reduced (4));
     }
     auto sa = sideArea.reduced (10);
     auto gains = sa.removeFromTop (118);
     const int gw = gains.getWidth() / 3;
-    for (int i = 9; i < 12; ++i) knobs[(size_t) i]->setBounds (gains.removeFromLeft (gw).reduced (2));
+    for (int i = 10; i < 13; ++i) knobs[(size_t) i]->setBounds (gains.removeFromLeft (gw).reduced (2));
     sa.removeFromTop (6);
     micBox.setBounds (sa.removeFromTop (26)); sa.removeFromTop (4);
     loadCsv.setBounds (sa.removeFromTop (24)); sa.removeFromTop (10);

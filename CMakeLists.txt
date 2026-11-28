@@ -40,6 +40,7 @@ set(REVOICE_CORE_SOURCES
     src/dsp/VoiceAnalysis.cpp
     src/dsp/MicProfiles.cpp
     src/dsp/Loudness.cpp
+    src/dsp/Leveler.cpp
     src/ai/OrtRuntime.cpp
     src/ai/ModelManager.cpp
     src/ai/DeepFilterStream.cpp
